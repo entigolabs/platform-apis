@@ -45,10 +45,12 @@ The following points are known so far:
   selector with that label, and Crossplane picks the Composition by it: a composite resource without
   a Composition reference takes one whose labels match its selector (checked in Crossplane v2.4.3).
 
-**First iteration.** The first implementation delivers a standalone `PostgreSQLCluster` on OCI: its
-backend-independent API in [RMIT-51](https://entigo.atlassian.net/browse/RMIT-51) and its OCI
-backend in [RMIT-52](https://entigo.atlassian.net/browse/RMIT-52). Later parts are tracked as work
-items of their own.
+**First iteration.** The first implementation delivers a standalone `PostgreSQLCluster` on OCI,
+with its users and databases: the backend-independent API in
+[RMIT-51](https://entigo.atlassian.net/browse/RMIT-51), including `v1alpha2` of `PostgreSQLUser`
+and `PostgreSQLDatabase` beside today's `v1alpha1`, and the OCI backend in
+[RMIT-52](https://entigo.atlassian.net/browse/RMIT-52). Later parts are tracked as work items of
+their own, such as the Azure backend in [RMIT-54](https://entigo.atlassian.net/browse/RMIT-54).
 
 #### 2 Migrate today's objects to the design
 
