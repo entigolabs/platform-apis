@@ -63,7 +63,7 @@ func (g *GroupImpl) GetResourceHandlers() map[string]base.ResourceHandler {
 			Generate:    g.generateValkeyInstance,
 		},
 		apis.XRKindPostgreSQLUser: {
-			Instantiate: func() client.Object { return &v1alpha1.PostgreSQLUser{} },
+			Instantiate: func() client.Object { return &v1alpha2.PostgreSQLUser{} },
 			Generate:    g.generatePostgreSQLUser,
 		},
 		apis.XRKindMariaDBUser: {
@@ -71,7 +71,7 @@ func (g *GroupImpl) GetResourceHandlers() map[string]base.ResourceHandler {
 			Generate:    g.generateMariaDBUser,
 		},
 		apis.XRKindPostgreSQLDatabase: {
-			Instantiate: func() client.Object { return &v1alpha1.PostgreSQLDatabase{} },
+			Instantiate: func() client.Object { return &v1alpha2.PostgreSQLDatabase{} },
 			Generate:    g.generatePostgreSQLDatabase,
 		},
 		apis.XRKindMariaDBDatabase: {
@@ -98,15 +98,38 @@ func toPostgreSQLCluster(compositeResource *composite.Unstructured) (*v1alpha2.P
 }
 
 // GetConditions reports whether the cloud accepted a PostgreSQLCluster.
+// A user or database on a PostgreSQLCluster reports it too; one on today's PostgreSQLInstance keeps
+// today's conditions.
 func (g *GroupImpl) GetConditions(compositeResource *composite.Unstructured, observed map[resource.Name]resource.ObservedComposed) []base.Condition {
-	if compositeResource.GetKind() != apis.XRKindPostgreSQLCluster {
-		return nil
+	switch compositeResource.GetKind() {
+	case apis.XRKindPostgreSQLCluster:
+		return pgcluster.Conditions(observed)
+	case apis.XRKindPostgreSQLUser, apis.XRKindPostgreSQLDatabase:
+		if onCluster(compositeResource) {
+			return pgcluster.Conditions(observed)
+		}
 	}
-	return pgcluster.Conditions(observed)
+	return nil
+}
+
+// onCluster reports whether a user or database lives in a PostgreSQLCluster.
+func onCluster(compositeResource *composite.Unstructured) bool {
+	if compositeResource.GetAPIVersion() != "database.entigo.com/v1alpha2" {
+		return false
+	}
+	kind, _, _ := unstructured.NestedString(compositeResource.Object, "spec", "clusterRef", "kind")
+	return kind == ""
 }
 
 // GetCompositeStatus adds the status a PostgreSQLCluster takes from itself and its deployment.
 func (g *GroupImpl) GetCompositeStatus(compositeResource *composite.Unstructured, required map[string][]resource.Required) (map[string]interface{}, error) {
+	if compositeResource.GetKind() == apis.XRKindPostgreSQLUser && onCluster(compositeResource) {
+		u := &v1alpha2.PostgreSQLUser{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(compositeResource.Object, u); err != nil {
+			return nil, err
+		}
+		return map[string]interface{}{"connectionSecret": service.UserSecretName(*u)}, nil
+	}
 	if compositeResource.GetKind() != apis.XRKindPostgreSQLCluster {
 		return nil, nil
 	}
@@ -130,15 +153,15 @@ func (g *GroupImpl) generateValkeyInstance(obj client.Object, required map[strin
 }
 
 func (g *GroupImpl) generatePostgreSQLUser(obj client.Object, required map[string][]resource.Required, observed map[resource.Name]resource.ObservedComposed) (map[string]client.Object, error) {
-	return service.GeneratePgUserObjects(*obj.(*v1alpha1.PostgreSQLUser), required, observed)
+	return service.GeneratePgUserObjects(*obj.(*v1alpha2.PostgreSQLUser), required, observed)
 }
 
 func (g *GroupImpl) generateMariaDBUser(obj client.Object, required map[string][]resource.Required, _ map[resource.Name]resource.ObservedComposed) (map[string]client.Object, error) {
 	return service.GenerateMariaDBUserObjects(*obj.(*v1alpha1.MariaDBUser), required)
 }
 
-func (g *GroupImpl) generatePostgreSQLDatabase(obj client.Object, required map[string][]resource.Required, _ map[resource.Name]resource.ObservedComposed) (map[string]client.Object, error) {
-	return service.GeneratePgDatabaseObjects(*obj.(*v1alpha1.PostgreSQLDatabase), required)
+func (g *GroupImpl) generatePostgreSQLDatabase(obj client.Object, required map[string][]resource.Required, observed map[resource.Name]resource.ObservedComposed) (map[string]client.Object, error) {
+	return service.GeneratePgDatabaseObjects(*obj.(*v1alpha2.PostgreSQLDatabase), required, observed)
 }
 
 func (g *GroupImpl) generateMariaDBDatabase(obj client.Object, required map[string][]resource.Required, _ map[resource.Name]resource.ObservedComposed) (map[string]client.Object, error) {
@@ -223,13 +246,13 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 		return pgcluster.Required(c, required)
 	}
 	if compositeResource.GetKind() == apis.XRKindPostgreSQLUser {
-		return g.getPostgreSQLUserRequiredResources(compositeResource)
+		return g.getPostgreSQLUserRequiredResources(compositeResource, required)
 	}
 	if compositeResource.GetKind() == apis.XRKindMariaDBUser {
 		return g.getMariaDBUserRequiredResources(compositeResource)
 	}
 	if compositeResource.GetKind() == apis.XRKindPostgreSQLDatabase {
-		return g.getPostgreSQLDatabaseRequiredResources(compositeResource)
+		return g.getPostgreSQLDatabaseRequiredResources(compositeResource, required)
 	}
 	if compositeResource.GetKind() == apis.XRKindMariaDBDatabase {
 		return g.getMariaDBDatabaseRequiredResources(compositeResource)
@@ -297,40 +320,60 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 	return resources, nil
 }
 
-func (g *GroupImpl) getPostgreSQLDatabaseRequiredResources(compositeResource *composite.Unstructured) (map[string]*fnv1.ResourceSelector, error) {
-	owner, found, err := unstructured.NestedString(compositeResource.Object, "spec", "owner")
-	if err != nil || !found || owner == "" {
-		return nil, fmt.Errorf("cannot get spec.owner from PostgreSQLDatabase %s", compositeResource.GetName())
+func (g *GroupImpl) getPostgreSQLDatabaseRequiredResources(compositeResource *composite.Unstructured, required map[string][]resource.Required) (map[string]*fnv1.ResourceSelector, error) {
+	d := &v1alpha2.PostgreSQLDatabase{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(compositeResource.Object, d); err != nil {
+		return nil, fmt.Errorf("cannot read PostgreSQLDatabase %s: %w", compositeResource.GetName(), err)
 	}
-	namespace := compositeResource.GetNamespace()
-	return map[string]*fnv1.ResourceSelector{
-		"OwnerRole": {
-			Kind:       "Role",
-			ApiVersion: "postgresql.sql.m.crossplane.io/v1alpha1",
-			Match: &fnv1.ResourceSelector_MatchLabels{
-				MatchLabels: &fnv1.MatchLabels{
-					Labels: map[string]string{"database.entigo.com/role-name": owner},
-				},
-			},
-			Namespace: &namespace,
-		},
-	}, nil
+	if d.Spec.Owner == "" {
+		return nil, fmt.Errorf("cannot get spec.owner from PostgreSQLDatabase %s", d.Name)
+	}
+	if d.Spec.ClusterRef.Name == "" {
+		return nil, fmt.Errorf("cannot get spec.clusterRef.name from PostgreSQLDatabase %s", d.Name)
+	}
+	namespace := d.Namespace
+	labels := map[string]string{"database.entigo.com/role-name": d.Spec.Owner}
+	resources := map[string]*fnv1.ResourceSelector{}
+	if !d.Spec.ClusterRef.IsInstance() {
+		resources = service.ClusterRequired(d.Spec.ClusterRef, namespace, required)
+		labels[service.ClusterLabel] = service.ClusterLabelValue(d.Spec.ClusterRef.NamespaceOr(namespace), d.Spec.ClusterRef.Name)
+	}
+	resources["OwnerRole"] = &fnv1.ResourceSelector{
+		Kind:       "Role",
+		ApiVersion: "postgresql.sql.m.crossplane.io/v1alpha1",
+		Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: labels}},
+		Namespace:  &namespace,
+	}
+	return resources, nil
 }
 
-func (g *GroupImpl) getPostgreSQLUserRequiredResources(compositeResource *composite.Unstructured) (map[string]*fnv1.ResourceSelector, error) {
-	instanceName, found, err := unstructured.NestedString(compositeResource.Object, "spec", "instanceRef", "name")
-	if err != nil || !found || instanceName == "" {
-		return nil, fmt.Errorf("cannot get spec.instanceRef.name from PostgreSQLUser %s", compositeResource.GetName())
+func (g *GroupImpl) getPostgreSQLUserRequiredResources(compositeResource *composite.Unstructured, required map[string][]resource.Required) (map[string]*fnv1.ResourceSelector, error) {
+	u := &v1alpha2.PostgreSQLUser{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(compositeResource.Object, u); err != nil {
+		return nil, fmt.Errorf("cannot read PostgreSQLUser %s: %w", compositeResource.GetName(), err)
 	}
-	namespace := compositeResource.GetNamespace()
-	return map[string]*fnv1.ResourceSelector{
-		"PostgreSQLInstance": {
-			Kind:       "PostgreSQLInstance",
-			ApiVersion: databaseEntigoApi,
-			Match:      &fnv1.ResourceSelector_MatchName{MatchName: instanceName},
-			Namespace:  &namespace,
-		},
-	}, nil
+	if u.Spec.ClusterRef.Name == "" {
+		return nil, fmt.Errorf("cannot get spec.clusterRef.name from PostgreSQLUser %s", u.Name)
+	}
+	namespace := u.Namespace
+	if u.Spec.ClusterRef.IsInstance() {
+		return map[string]*fnv1.ResourceSelector{
+			"PostgreSQLInstance": {
+				Kind:       "PostgreSQLInstance",
+				ApiVersion: databaseEntigoApi,
+				Match:      &fnv1.ResourceSelector_MatchName{MatchName: u.Spec.ClusterRef.Name},
+				Namespace:  &namespace,
+			},
+		}, nil
+	}
+	resources := service.ClusterRequired(u.Spec.ClusterRef, namespace, required)
+	resources[service.KeyUserSecret] = &fnv1.ResourceSelector{
+		Kind:       "Secret",
+		ApiVersion: "v1",
+		Match:      &fnv1.ResourceSelector_MatchName{MatchName: service.UserSecretName(*u)},
+		Namespace:  &namespace,
+	}
+	return resources, nil
 }
 
 func (g *GroupImpl) getMariaDBUserRequiredResources(compositeResource *composite.Unstructured) (map[string]*fnv1.ResourceSelector, error) {

@@ -111,6 +111,9 @@ jobs:
               - 'test/tests/helm/platform-apis-test-kafka/**'
             postgresql:
               - 'compositions/postgresql/**'
+              - 'compositions/postgresqlcontents/**'
+              - 'helm/templates/postgresqlcontents.yaml'
+              - 'helm/templates/postgresql-conversion.yaml'
               - 'functions/database/**'
               - 'helm/templates/postgresql.yaml'
               - 'helm/templates/database.yaml'
@@ -118,6 +121,9 @@ jobs:
               - 'test/tests/k8s_postgresql_test.go'
             postgresqlcluster:
               - 'compositions/postgresqlcluster/**'
+              - 'compositions/postgresqlcontents/**'
+              - 'helm/templates/postgresqlcontents.yaml'
+              - 'helm/templates/postgresql-conversion.yaml'
               - 'functions/database/**'
               - 'functions/common/**'
               - 'helm/templates/postgresqlcluster.yaml'

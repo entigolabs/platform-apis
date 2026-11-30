@@ -1,0 +1,165 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: postgresqlusers.database.entigo.com
+spec:
+  defaultCompositeDeletePolicy: Foreground
+  scope: Namespaced
+  group: database.entigo.com
+  names:
+    kind: PostgreSQLUser
+    plural: postgresqlusers
+  # v1alpha2 is stored and composed; v1alpha1 objects are converted by the platform-apis conversion
+  # webhook. A Kyverno policy in the platform-apis chart writes the webhook's Service namespace and
+  # CA here on every write, since Crossplane rewrites this XRD from its package.
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions:
+      - v1
+      clientConfig:
+        service:
+          name: platform-apis-conversion
+          namespace: platform-apis
+          path: /convert
+          port: 443
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: false
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              name:
+                type: string
+                description: Alternative, i.e. non kubernetes compliant name
+              instanceRef:
+                type: object
+                properties:
+                  name:
+                    description: Name of the database instance the db should be created in
+                    type: string
+                required:
+                  - name
+              login:
+                type: boolean
+                description: Enable user login. Default true.
+                default: true
+              createDb:
+                type: boolean
+                description: Allow user to create new databases. Default false.
+                default: false
+              createRole:
+                type: boolean
+                description: Allow user to create new users. Default false.
+                default: false
+              inherit:
+                type: boolean
+                description: Inherit privileges from granted roles. Default true.
+                default: true
+              grant:
+                type: object
+                properties:
+                  roles:
+                    description: An array of role names to be granted.
+                    type: array
+                    items:
+                      type: string
+            required:
+              - instanceRef
+  - name: v1alpha2
+    served: true
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              name:
+                type: string
+                description: |-
+                  The role's name in the engine, which may hold what a Kubernetes name cannot.
+                  Unset, metadata.name. Set at creation only.
+              clusterRef:
+                type: object
+                description: |-
+                  The PostgreSQLCluster this object lives in.
+                properties:
+                  name:
+                    type: string
+                    description: |-
+                      The PostgreSQLCluster.
+                  namespace:
+                    type: string
+                    description: |-
+                      The PostgreSQLCluster's namespace, which must be in this object's Zone
+                      (principle 11). Unset, this object's namespace.
+                  kind:
+                    type: string
+                    description: |-
+                      Set to PostgreSQLInstance while the parent is still today's PostgreSQLInstance,
+                      so this object keeps today's behaviour; unset, a PostgreSQLCluster. It can be
+                      removed once, when the parent moves to a PostgreSQLCluster.
+                    enum:
+                    - PostgreSQLInstance
+                required:
+                - name
+                x-kubernetes-validations:
+                - rule: self == oldSelf || (has(oldSelf.kind) && !has(self.kind))
+                  message: clusterRef is immutable, except that kind can be removed once
+              secretName:
+                type: string
+                description: |-
+                  The name of the connection Secret (principle 6). The platform never overwrites a
+                  Secret that another object or person owns; set this to avoid one.
+                  Default: fixed, <instance>-<user>.
+              login:
+                type: boolean
+                description: |-
+                  The role can log in.
+                  Default: fixed, true.
+              createDb:
+                type: boolean
+                description: |-
+                  The role can create databases.
+                  Default: fixed, false.
+              createRole:
+                type: boolean
+                description: |-
+                  The role can create roles.
+                  Default: fixed, false.
+              inherit:
+                type: boolean
+                description: |-
+                  The role inherits the privileges of roles it is granted.
+                  Default: fixed, true.
+              grant:
+                type: object
+                properties:
+                  roles:
+                    type: array
+                    description: |-
+                      Roles granted to this role.
+                    items:
+                      type: string
+            x-kubernetes-validations:
+            - rule: |-
+                (has(self.name) ? self.name : '') == (has(oldSelf.name) ? oldSelf.name : '')
+              message: name is immutable
+            required:
+            - clusterRef
+          status:
+            type: object
+            properties:
+              connectionSecret:
+                type: string
+                description: |-
+                  The Secret with this user's login (principle 6).
+        required:
+        - spec

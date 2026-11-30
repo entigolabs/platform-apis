@@ -1,0 +1,15 @@
+---
+apiVersion: meta.pkg.crossplane.io/v1
+kind: Configuration
+metadata:
+  name: entigo-postgresqlcontents
+  annotations:
+    meta.crossplane.io/source: github.com/entigolabs/platform-apis
+    meta.crossplane.io/license: AGPL
+    meta.crossplane.io/description: |
+      PostgreSQL users and databases, in a PostgreSQLCluster or today's PostgreSQLInstance.
+spec:
+  packagePullPolicy: IfNotPresent
+  skipDependencyResolution: true
+  crossplane:
+    version: ">=2.0.0"
