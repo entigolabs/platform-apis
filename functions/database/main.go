@@ -19,8 +19,9 @@ type CLI struct {
 
 	// The same image runs the PostgreSQLUser and PostgreSQLDatabase conversion webhook, as its own
 	// Deployment, so that the webhook always matches the function's API types.
-	Conversion        bool   `help:"Serve the CRD conversion webhook instead of the function."`
-	ConversionAddress string `help:"Address at which to serve conversions." default:":9444"`
+	Conversion bool `help:"Serve the CRD conversion webhook instead of the function."`
+	// 9443 is among the ports EKS admits from its control plane to nodes; others time out there.
+	ConversionAddress string `help:"Address at which to serve conversions." default:":9443"`
 	ConversionSecret  string `help:"Secret holding the webhook's CA and serving certificate." default:"platform-apis-conversion-tls"`
 	ConversionCA      string `help:"ConfigMap the webhook publishes its CA in." default:"platform-apis-conversion-ca"`
 	ConversionService string `help:"Service the API server calls the webhook through." default:"platform-apis-conversion"`

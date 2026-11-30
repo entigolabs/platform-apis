@@ -49,7 +49,10 @@ const (
 // XRDs are the composite resource definitions whose conversions the webhook serves.
 var XRDs = []string{"postgresqlusers.database.entigo.com", "postgresqldatabases.database.entigo.com"}
 
-var xrdGVK = schema.GroupVersionKind{Group: "apiextensions.crossplane.io", Version: "v2", Kind: "CompositeResourceDefinition"}
+var (
+	xrdGVK         = schema.GroupVersionKind{Group: "apiextensions.crossplane.io", Version: "v2", Kind: "CompositeResourceDefinition"}
+	compositionGVK = schema.GroupVersionKind{Group: "apiextensions.crossplane.io", Version: "v1", Kind: "Composition"}
+)
 
 // Server answers the API server's ConversionReview requests for PostgreSQLUser and
 // PostgreSQLDatabase.
@@ -73,6 +76,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.publishCA(ctx, caBundle); err != nil {
 		return err
 	}
+	s.replaceCompositions(ctx)
 	go s.syncXRDs(ctx, caBundle)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/convert", s.handle)
@@ -134,6 +138,31 @@ func (s *Server) publishCA(ctx context.Context, caBundle string) error {
 		return fmt.Errorf("cannot write ConfigMap %s/%s: %w", s.Namespace, s.ConfigMap, err)
 	}
 	return nil
+}
+
+// replaceCompositions deletes each Composition that still composes v1alpha1, so that its package
+// creates it again for v1alpha2. A Composition's type is immutable, and Crossplane keeps an
+// existing composite resource on the Composition of the name it was created with, so the name
+// stays and the Composition is replaced. Until the package creates it again, the composite
+// resources fail to reconcile and their composed resources stay as they are.
+func (s *Server) replaceCompositions(ctx context.Context) {
+	for _, name := range XRDs {
+		comp := &unstructured.Unstructured{}
+		comp.SetGroupVersionKind(compositionGVK)
+		if err := s.Kube.Get(ctx, types.NamespacedName{Name: name}, comp); err != nil {
+			if client.IgnoreNotFound(err) != nil {
+				s.Log.Info("Cannot read the Composition", "composition", name, "error", err)
+			}
+			continue
+		}
+		if v, _, _ := unstructured.NestedString(comp.Object, "spec", "compositeTypeRef", "apiVersion"); v != V1alpha1 {
+			continue
+		}
+		s.Log.Info("Replacing the v1alpha1 Composition", "composition", name)
+		if err := s.Kube.Delete(ctx, comp, client.Preconditions{UID: new(comp.GetUID())}); client.IgnoreNotFound(err) != nil {
+			s.Log.Info("Cannot delete the Composition", "composition", name, "error", err)
+		}
+	}
 }
 
 // syncXRDs writes the webhook's Service namespace and CA into each XRD that lacks them, until ctx

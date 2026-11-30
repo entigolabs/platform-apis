@@ -53,6 +53,11 @@ rules:
   resources: ["compositeresourcedefinitions"]
   resourceNames: {{ toJson $xrds }}
   verbs: ["get", "patch"]
+# Compositions of the same names, which the webhook replaces once when they still compose v1alpha1.
+- apiGroups: ["apiextensions.crossplane.io"]
+  resources: ["compositions"]
+  resourceNames: {{ toJson $xrds }}
+  verbs: ["get", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -121,7 +126,7 @@ spec:
               fieldPath: metadata.namespace
         ports:
         - name: https
-          containerPort: 9444
+          containerPort: 9443
         readinessProbe:
           httpGet:
             path: /healthz

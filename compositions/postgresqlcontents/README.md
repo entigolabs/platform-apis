@@ -29,7 +29,14 @@ An object whose `clusterRef.kind` is `PostgreSQLInstance` keeps today's behaviou
 resources. `kind` can be removed once, when the parent moves to a `PostgreSQLCluster` of the same
 name, and then the object takes the cluster's behaviour.
 
-The CRD calls the webhook through the Service `platform-apis-conversion`. Crossplane rewrites the
+An upgrade from today's chart replaces the two Compositions: a Composition's type cannot change,
+and Crossplane keeps an existing object on the Composition of the name it was created with, so the
+webhook deletes each Composition that still composes `v1alpha1` when it starts, and the package
+creates it again for `v1alpha2`. In between, the objects fail to reconcile, and what they composed
+stays as it is.
+
+The CRD calls the webhook through the Service `platform-apis-conversion`, on port 9443, which EKS
+admits from its control plane to the nodes. Crossplane rewrites the
 XRDs from this package, so the Kyverno policy `platform-apis-conversion-ca` writes the webhook's CA
 and namespace into them on every write, and the webhook writes them once it starts. Without the
 webhook, no `v1alpha1` request and no read of an object stored before the upgrade succeeds.
