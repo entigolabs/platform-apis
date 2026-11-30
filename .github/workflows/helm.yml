@@ -69,6 +69,7 @@ jobs:
             ["queue"]="platform-apis-queue-fn"
             ["networking"]="platform-apis-networking-fn"
             ["postgresql"]="platform-apis-postgresql"
+            ["postgresqlcluster"]="platform-apis-postgresqlcluster"
             ["repository"]="platform-apis-repository"
             ["storage"]="platform-apis-storage-fn"
             ["s3bucket"]="platform-apis-s3bucket"

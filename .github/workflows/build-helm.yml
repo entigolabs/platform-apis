@@ -86,6 +86,7 @@ jobs:
             ["networking"]="platform-apis-networking-fn"
             ["mq"]="platform-apis-mq-fn"
             ["postgresql"]="platform-apis-postgresql"
+            ["postgresqlcluster"]="platform-apis-postgresqlcluster"
             ["rabbitmq"]="platform-apis-rabbitmq"
             ["repository"]="platform-apis-repository"
             ["storage"]="platform-apis-storage-fn"
