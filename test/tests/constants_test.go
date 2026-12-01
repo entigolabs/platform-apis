@@ -101,6 +101,25 @@ const (
 	OCIZonePool      = "default"
 	OCIZoneNamespace = "oci1"
 	OCIZonePodName   = "oci1-pause"
+	OCIZoneTemplate  = "./templates/oci_zone.yaml"
+	OCIZoneMemoryGB  = 8
+	// the rollout test switches between the two
+	OCIZoneRolloutMemoryGB = 12
+
+	// ── Zone rollout ─────────────────────────────────────────────────────────
+
+	zoneLabelKey               = "tenancy.entigo.com/zone"
+	zonePoolKey                = "tenancy.entigo.com/zone-pool"
+	ZoneRolloutName            = "rollout"
+	ZoneRolloutTemplate        = "./templates/zone_rollout.yaml"
+	ZoneRolloutInstanceType    = "t3.medium"
+	ZoneRolloutNewInstanceType = "t3.large"
+	rolloutPollInterval        = 15 * time.Second
+	// 30 minutes for creating the node pools and their nodes
+	rolloutSetupRetries = 120
+	// 90 minutes for replacing the nodes of both pools one after another
+	rolloutRetries        = 360
+	rolloutCleanupRetries = 120
 
 	// ── CronJob ───────────────────────────────────────────────────────────────
 
@@ -305,4 +324,10 @@ const (
 	WebAccessVirtualSvcKind   = "virtualservices.networking.istio.io"
 	WebAccessServiceEntryKind = "serviceentries.networking.istio.io"
 	WebAccessDestRuleKind     = "destinationrules.networking.istio.io"
+)
+
+// Pools of the Zones the rollout tests change together.
+var (
+	ZoneRolloutPools = []string{"first", "second"}
+	OCIZonePools     = []string{OCIZonePool, "second"}
 )

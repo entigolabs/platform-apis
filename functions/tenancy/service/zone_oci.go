@@ -24,7 +24,10 @@ const (
 	TemplateNodePoolName = "template"
 
 	ociNodePoolNameMaxLength = 32
-	ociBootVolumeSizeInGbs   = "50"
+	// OKE takes a node count or a percentage
+	ociNodeCyclingMaxSurge       = "1"
+	ociNodeCyclingMaxUnavailable = "0"
+	ociBootVolumeSizeInGbs       = "50"
 
 	requirementOCPUs    = "oci/ocpus"
 	requirementMemoryGB = "oci/memory-gb"
@@ -131,6 +134,7 @@ func (g ociZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 	if g.templatePool == nil {
 		return nil, fmt.Errorf("NodePool %s not found in required resources", TemplateNodePoolName)
 	}
+	var candidates []nodePoolCandidate
 	for _, pool := range g.zone.Spec.Pools {
 		np, err := g.getNodePool(pool)
 		if err != nil {
@@ -139,8 +143,18 @@ func (g ociZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		if np == nil {
 			continue
 		}
-		objs[GetOCINodePoolKey(pool.Name)] = np
+		key := GetOCINodePoolKey(pool.Name)
+		candidate := nodePoolCandidate{key: key, desired: np}
+		if observed, ok := g.observed[resource.Name(key)]; ok && observed.Resource != nil {
+			candidate.observed = &observed.Resource.Unstructured
+		}
+		candidates = append(candidates, candidate)
 	}
+	nodePoolRollout{
+		log:        g.log,
+		fields:     ociNodePoolRolloutFields,
+		stateField: ociNodePoolStateField,
+	}.apply(objs, candidates)
 	return objs, nil
 }
 
@@ -228,6 +242,13 @@ func (g ociZoneGenerator) getNodePool(pool v1alpha1.Pool) (*unstructured.Unstruc
 		"nodeConfigDetails": []any{nodeConfig},
 		"initialNodeLabels": toOCINodeLabels(g.getPoolLabels(zonePool)),
 		"freeformTags":      g.getNodePoolTags(zonePool, spec),
+		// Without cycling OKE applies node pool changes only to new nodes. Surging one node at a time
+		// keeps the capacity while the nodes are replaced.
+		"nodePoolCyclingDetails": []any{map[string]any{
+			"isNodeCyclingEnabled": true,
+			"maximumSurge":         ociNodeCyclingMaxSurge,
+			"maximumUnavailable":   ociNodeCyclingMaxUnavailable,
+		}},
 	}
 	if shapeConfig := getShapeConfig(spec); shapeConfig != nil {
 		forProvider["nodeShapeConfig"] = []any{shapeConfig}

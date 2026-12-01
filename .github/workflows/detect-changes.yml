@@ -171,6 +171,8 @@ jobs:
               - 'test/tests/helpers_kyverno_test.go'
               - 'test/tests/templates/kyverno_*.yaml'
               - 'test/tests/templates/zone_test_application.yaml'
+              - 'test/tests/templates/zone_rollout.yaml'
+              - 'test/tests/templates/oci_zone*.yaml'
               - 'test/tests/templates/a_test_application.yaml'
               - 'test/tests/templates/b_test_application.yaml'
 

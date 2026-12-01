@@ -25,7 +25,8 @@ func TestPlatformApis(t *testing.T) {
 	env.RunEach(t, map[string]env.TestFunc{
 		"aws_biz": func(t *testing.T, e *env.Environment) {
 			testPlatformApis(t, e, nil, testZones{domain: "biz-net-route53.infralib.entigo.io",
-				gateway: "service", gatewayNamespace: "aws-alb-biz", serviceIngressClass: "service", secretStoreWrite: true})
+				gateway: "service", gatewayNamespace: "aws-alb-biz", serviceIngressClass: "service", secretStoreWrite: true,
+				rollout: true})
 		},
 		"aws_pri": func(t *testing.T, e *env.Environment) {
 			testPlatformApis(t, e, []string{"zone"}, testZones{prefix: "pri-", domain: "pri-net-route53.infralib.entigo.io",
@@ -74,6 +75,9 @@ func testPlatformApis(t *testing.T, e *env.Environment, only []string, z testZon
 
 		if cfg.Has("zone") {
 			runSuite("zone", func(t *testing.T, ctx context.Context) { testZone(t, ctx, cluster, argocd, z) })
+		}
+		if cfg.Has("zone") && z.rollout {
+			runSuite("zone-rollout", func(t *testing.T, ctx context.Context) { testZoneRollout(t, ctx, cluster) })
 		}
 		if cfg.Has("postgresql") {
 			runSuite("postgresql", func(t *testing.T, ctx context.Context) { testPostgresql(t, ctx, cluster, argocd) })

@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -27,7 +28,8 @@ func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 	}
 
 	t.Run("zone", func(t *testing.T) {
-		applyFile(t, cluster, "./templates/oci_zone.yaml")
+		applyTemplate(t, cluster, OCIZoneTemplate,
+			rolloutZoneData{Name: OCIZoneName, MemoryGB: ociZoneMemoryGB(t, cluster), Pools: OCIZonePools})
 		waitSyncedAndReady(t, cluster, ZoneKind, OCIZoneName, 60, 10*time.Second)
 		waitSyncedAndReadyByLabel(t, cluster, OCINodePoolKind, OCIZoneName, 60, 10*time.Second)
 		waitZoneNodesReady(t, cluster, OCIZoneName)
@@ -56,5 +58,9 @@ func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 		require.NoError(t, err)
 		require.Equal(t, zonePool, nodePool, "pod %s/%s runs on node %s outside pool %s",
 			OCIZoneNamespace, OCIZonePodName, pod.Spec.NodeName, zonePool)
+	})
+
+	t.Run("rollout", func(t *testing.T) {
+		testOCIZoneRollout(t, context.Background(), cluster)
 	})
 }

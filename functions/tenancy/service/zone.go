@@ -53,6 +53,7 @@ const (
 	IngressClassKey       = "IngressClasses"
 	IngressClassParamsKey = "IngressClassParams"
 	ServiceKey            = "Services"
+	NodeGroupsKey         = "NodeGroups"
 
 	HTTPRouteKey                 = "HTTPRoutes"
 	GatewayKey                   = "Gateways"
