@@ -24,6 +24,11 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		return
 	}
 	ns := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, PostgreSQLClusterNamespace)
+	// A cancelled run skips its cleanup and leaves the cluster and its DB system in the shared
+	// environment, where a run on main can then remove their provider; they go first.
+	if _, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", PostgreSQLClusterKind, PostgreSQLClusterName); err == nil {
+		cleanupPostgreSQLClusterOCI(t, cluster, ns)
+	}
 	t.Cleanup(func() { cleanupPostgreSQLClusterOCI(t, cluster, ns) })
 
 	applyFile(t, cluster, "./templates/postgresqlcluster_oci.yaml")
