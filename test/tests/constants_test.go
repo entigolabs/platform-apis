@@ -110,8 +110,13 @@ const (
 	PostgreSQLClusterName      = "pgc-oci"
 	PostgreSQLClusterSecret    = "pgc-oci-dbadmin"
 	PostgreSQLClusterClient    = "pgc-oci-client"
-	OCIDBSystemKind            = "psqldbsystems.psql.oci.m.upbound.io"
-	PostgreSQLOCIConfigKind    = "postgresqlociconfigs.oci.database.entigo.com"
+
+	PostgreSQLClusterUser       = "app"
+	PostgreSQLClusterUserSecret = "pgc-oci-app"
+	PostgreSQLClusterUserClient = "pgc-oci-user-client"
+	PostgreSQLClusterDatabase   = "appdb"
+	OCIDBSystemKind             = "psqldbsystems.psql.oci.m.upbound.io"
+	PostgreSQLOCIConfigKind     = "postgresqlociconfigs.oci.database.entigo.com"
 
 	// ── CronJob ───────────────────────────────────────────────────────────────
 

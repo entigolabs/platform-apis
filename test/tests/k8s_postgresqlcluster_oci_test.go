@@ -15,7 +15,7 @@ import (
 
 // testPostgreSQLClusterOCI creates a standalone PostgreSQLCluster on OCI Database with PostgreSQL
 // and checks what a team relies on: the fields refused until they are implemented, the status, the
-// admin Secret, a connection from a workload, and deletion protection.
+// admin Secret, a connection from a workload, deletion protection, and a user and a database on it.
 func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	t.Run("packages", func(t *testing.T) {
 		checkPlatformApisHaveRequiredPackages(t, cluster, PostgreSQLClusterConfigurationName, DatabaseFunctionName)
@@ -165,6 +165,76 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		})
 		require.NoError(t, err)
 	})
+
+	t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })
+}
+
+// testPostgreSQLClusterContents creates a user and a database on the cluster in v1alpha2, logs in
+// with the user's own Secret, reads the user through v1alpha1, which the conversion webhook serves,
+// and deletes both before the cluster.
+func testPostgreSQLClusterContents(t *testing.T, cluster, ns *terrak8s.KubectlOptions) {
+	applyFile(t, cluster, "./templates/postgresqlcluster_oci_contents.yaml")
+
+	t.Run("ready", func(t *testing.T) {
+		waitSyncedAndReady(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30, 10*time.Second)
+		waitSyncedAndReady(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30, 10*time.Second)
+	})
+	if t.Failed() {
+		return
+	}
+
+	t.Run("status", func(t *testing.T) {
+		waitFieldEquals(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, ".status.connectionSecret",
+			PostgreSQLClusterUserSecret, 12, 10*time.Second)
+		require.Equal(t, "True",
+			getField(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, `.status.conditions[?(@.type=="CloudAccepted")].status`))
+	})
+
+	t.Run("v1alpha1", func(t *testing.T) {
+		// Today's version names the cluster in instanceRef and keeps clusterRef in an annotation.
+		require.Equal(t, PostgreSQLClusterName,
+			getField(t, ns, "postgresqlusers.v1alpha1.database.entigo.com", PostgreSQLClusterUser, ".spec.instanceRef.name"))
+		require.Equal(t, PostgreSQLClusterName,
+			getField(t, ns, "postgresqlusers.v1alpha2.database.entigo.com", PostgreSQLClusterUser, ".spec.clusterRef.name"))
+	})
+
+	t.Run("login", func(t *testing.T) {
+		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, "--ignore-not-found", "--wait=true")
+		applyFile(t, cluster, "./templates/postgresqlcluster_oci_user_client.yaml")
+		_, err := retry.DoWithRetryE(t, "user's psql client succeeds", 30, 10*time.Second, func() (string, error) {
+			phase, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "pod", PostgreSQLClusterUserClient, "-o", "jsonpath={.status.phase}")
+			if err != nil {
+				return "", err
+			}
+			if phase == "Failed" {
+				logs, _ := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", PostgreSQLClusterUserClient)
+				return "", retry.FatalError{Underlying: fmt.Errorf("client failed: %s", logs)}
+			}
+			if phase != "Succeeded" {
+				return "", fmt.Errorf("phase=%q", phase)
+			}
+			return phase, nil
+		})
+		require.NoError(t, err)
+		logs, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", PostgreSQLClusterUserClient)
+		require.NoError(t, err)
+		require.Equal(t, PostgreSQLClusterUser+":"+PostgreSQLClusterDatabase+":1", strings.TrimSpace(logs),
+			"the user logs in to its database, which has the extension")
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, "--ignore-not-found")
+		cleanupDeleteAndWait(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30)
+		cleanupDeleteAndWait(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30)
+		// The user's Secret is garbage-collected with its Role.
+		_, err := retry.DoWithRetryE(t, "the user's Secret is gone", 12, 10*time.Second, func() (string, error) {
+			if _, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "secret", PostgreSQLClusterUserSecret); err == nil {
+				return "", fmt.Errorf("secret %s still exists", PostgreSQLClusterUserSecret)
+			}
+			return "", nil
+		})
+		require.NoError(t, err)
+	})
 }
 
 // firstSecret returns the first Secret whose name starts with prefix, as secret/<name>.
@@ -237,7 +307,10 @@ func writeTemp(t *testing.T, content string) string {
 }
 
 func cleanupPostgreSQLClusterOCI(t *testing.T, cluster, ns *terrak8s.KubectlOptions) {
-	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterClient, "--ignore-not-found")
+	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterClient, PostgreSQLClusterUserClient, "--ignore-not-found")
+	// The cluster's users and databases block its deletion, so they go first.
+	cleanupDeleteAndWait(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30)
+	cleanupDeleteAndWait(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30)
 	// Deletion protection is the default, so it is switched off before the cluster is deleted.
 	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "patch", PostgreSQLClusterKind, PostgreSQLClusterName,
 		"--type=merge", "-p", `{"spec":{"deletionProtection":false}}`)
