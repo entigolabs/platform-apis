@@ -79,8 +79,16 @@ func (g *pgDatabaseGenerator) generate() (map[string]client.Object, error) {
 	maps.Copy(desired, g.buildOwnerProtection())
 	desired["instance-protection"] = g.parent.protection(g.pgDatabase.Namespace,
 		"database-"+g.pgDatabase.Name+"-instance-protection", "Database", g.pgDatabase.Name)
-	maps.Copy(desired, g.parent.secretProtection(g.pgDatabase.Namespace,
-		"database-"+g.pgDatabase.Name+"-admin-secret-protection", "Database", g.pgDatabase.Name))
+	// The Grant outlives the Database, which uses it (grant-usage). The extensions are not ordered
+	// against either, so each keeps the connection too.
+	maps.Copy(desired, g.parent.connectionProtection(g.pgDatabase.Namespace, "", "database-"+g.pgDatabase.Name,
+		"Grant", g.pgDatabase.Name+"-grant-owner-to-dbadmin"))
+	for i, extensionName := range g.pgDatabase.Spec.Extensions {
+		convertedName := strings.ReplaceAll(extensionName, "_", "-")
+		maps.Copy(desired, g.parent.connectionProtection(g.pgDatabase.Namespace,
+			fmt.Sprintf("extension-%s-%d-", convertedName, i), "database-"+g.pgDatabase.Name+"-"+convertedName,
+			"Extension", g.pgDatabase.Name+"-"+convertedName))
+	}
 	return desired, nil
 }
 

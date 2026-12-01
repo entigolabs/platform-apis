@@ -115,8 +115,8 @@ func (g *pgUserGenerator) generate() (map[string]client.Object, error) {
 	maps.Copy(desired, g.buildGrantUsages())
 	desired["instance-protection"] = g.parent.protection(g.pgUser.Namespace,
 		"user-"+g.pgUser.Name+"-instance-protection", "Role", g.pgUser.Name)
-	maps.Copy(desired, g.parent.secretProtection(g.pgUser.Namespace,
-		"user-"+g.pgUser.Name+"-admin-secret-protection", "Role", g.pgUser.Name))
+	// The Role outlives the user's grants, which use it.
+	maps.Copy(desired, g.parent.connectionProtection(g.pgUser.Namespace, "", "user-"+g.pgUser.Name, "Role", g.pgUser.Name))
 	return desired, nil
 }
 

@@ -75,6 +75,24 @@ func usageOf(t *testing.T, obj client.Object) map[string]interface{} {
 	return of
 }
 
+// usageOfBy returns a Usage's of and by as kind/name.
+func usageOfBy(t *testing.T, obj client.Object) (string, string) {
+	t.Helper()
+	if obj == nil {
+		t.Fatal("no Usage")
+	}
+	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := func(side string) string {
+		kind, _, _ := unstructured.NestedString(u, "spec", side, "kind")
+		name, _, _ := unstructured.NestedString(u, "spec", side, "resourceRef", "name")
+		return kind + "/" + name
+	}
+	return ref("of"), ref("by")
+}
+
 // A user on today's PostgreSQLInstance composes what it composed before v1alpha2: the instance's
 // ProviderConfig, today's Secret name and a Usage of the instance.
 func TestUserOnInstanceKeepsTodaysResources(t *testing.T) {
@@ -90,6 +108,9 @@ func TestUserOnInstanceKeepsTodaysResources(t *testing.T) {
 	role := out["role"].(*postgresv1alpha1.Role)
 	if role.Spec.ProviderConfigReference.Name != "orders-db-providerconfig" || role.Spec.WriteConnectionSecretToReference.Name != "orders-db-orders-app" {
 		t.Errorf("role = %+v", role.Spec.ManagedResourceSpec)
+	}
+	if _, ok := out["providerconfig-protection"]; ok {
+		t.Error("no Usage of the instance's own ProviderConfig")
 	}
 	if _, ok := out["providerconfig"]; ok {
 		t.Error("a user on an instance composes no ProviderConfig")
@@ -127,6 +148,10 @@ func TestUserOnClusterInOwnNamespace(t *testing.T) {
 	if role.Labels[ClusterLabel] != "shop.orders-db" {
 		t.Errorf("role labels = %v", role.Labels)
 	}
+	// provider-sql needs the ProviderConfig to drop the role, so it outlives the Role.
+	if of, by := usageOfBy(t, out["providerconfig-protection"]); of != "ProviderConfig/"+pc.Name || by != "Role/orders-app" {
+		t.Errorf("ProviderConfig usage = %s by %s", of, by)
+	}
 	if of := usageOf(t, out["instance-protection"]); of["kind"] != "PostgreSQLCluster" || of["resourceRef"].(map[string]interface{})["namespace"] != nil {
 		t.Errorf("usage of = %v", of)
 	}
@@ -151,8 +176,8 @@ func TestUserOnClusterInAnotherNamespace(t *testing.T) {
 		t.Errorf("usage of = %v", of)
 	}
 	// provider-sql needs the copy to drop the role, so the copy outlives the Role.
-	if of := usageOf(t, out["admin-secret-protection"]); of["kind"] != "Secret" || of["resourceRef"].(map[string]interface{})["name"] != copySecret.GetName() {
-		t.Errorf("admin Secret usage of = %v", of)
+	if of, by := usageOfBy(t, out["admin-secret-protection"]); of != "Secret/"+copySecret.GetName() || by != "Role/orders-app" {
+		t.Errorf("admin Secret usage = %s by %s", of, by)
 	}
 }
 
@@ -233,11 +258,20 @@ func TestDatabaseOnCluster(t *testing.T) {
 	})
 	d := v1alpha2.PostgreSQLDatabase{
 		ObjectMeta: metav1.ObjectMeta{Name: "orders", Namespace: "shop"},
-		Spec:       v1alpha2.PostgreSQLDatabaseSpec{ClusterRef: v1alpha2.ClusterRef{Name: "orders-db"}, Owner: "orders_app"},
+		Spec: v1alpha2.PostgreSQLDatabaseSpec{ClusterRef: v1alpha2.ClusterRef{Name: "orders-db"}, Owner: "orders_app",
+			Extensions: []string{"uuid-ossp"}},
 	}
 	out, err := GeneratePgDatabaseObjects(d, required, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The Grant outlives the Database, and the extension is not ordered against either, so the
+	// ProviderConfig waits for both.
+	if of, by := usageOfBy(t, out["providerconfig-protection"]); of != "ProviderConfig/database-orders" || by != "Grant/orders-grant-owner-to-dbadmin" {
+		t.Errorf("ProviderConfig usage = %s by %s", of, by)
+	}
+	if of, by := usageOfBy(t, out["extension-uuid-ossp-0-providerconfig-protection"]); of != "ProviderConfig/database-orders" || by != "Extension/orders-uuid-ossp" {
+		t.Errorf("ProviderConfig usage for the extension = %s by %s", of, by)
 	}
 	grant := out["grant-owner-to-dbadmin"].(*postgresv1alpha1.Grant)
 	if *grant.Spec.ForProvider.Role != "owner" {

@@ -56,29 +56,42 @@ type pgParent struct {
 	adminSecretCopy string
 }
 
-// secretProtection keeps the copy of the admin Secret until the object's resource byKind/byName is
-// gone: Crossplane deletes an object's resources together, and provider-sql needs the Secret to
-// drop the role or database in PostgreSQL. Without a copy it returns nothing.
-func (p pgParent) secretProtection(namespace, usageName, byKind, byName string) map[string]client.Object {
-	if p.adminSecretCopy == "" {
-		return nil
+// connectionProtection keeps the ProviderConfig and the copy of the admin Secret the object
+// composes until its resource byKind/byName is gone: Crossplane deletes an object's resources
+// together, and provider-sql needs both to drop that resource in PostgreSQL. provider-sql's own
+// in-use check does not hold its ProviderConfig until then. It returns nothing for what the parent
+// composes itself. keyPrefix and namePrefix tell apart the Usages for several resources.
+func (p pgParent) connectionProtection(namespace, keyPrefix, namePrefix, byKind, byName string) map[string]client.Object {
+	out := map[string]client.Object{}
+	if pc, ok := p.objects["providerconfig"]; ok {
+		out[keyPrefix+"providerconfig-protection"] = usageByResource(namespace, namePrefix+"-providerconfig-protection",
+			pgSqlApiVersion, "ProviderConfig", pc.GetName(), byKind, byName)
 	}
-	return map[string]client.Object{"admin-secret-protection": &unstructured.Unstructured{Object: map[string]interface{}{
+	if p.adminSecretCopy != "" {
+		out[keyPrefix+"admin-secret-protection"] = usageByResource(namespace, namePrefix+"-admin-secret-protection",
+			"v1", "Secret", p.adminSecretCopy, byKind, byName)
+	}
+	return out
+}
+
+// usageByResource blocks deleting ofKind/ofName while the provider-sql resource byKind/byName exists.
+func usageByResource(namespace, usageName, ofAPIVersion, ofKind, ofName, byKind, byName string) client.Object {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": crossplaneProtectionApiVersion,
 		"kind":       "Usage",
 		"metadata":   map[string]interface{}{"name": usageName, "namespace": namespace},
 		"spec": map[string]interface{}{
 			"replayDeletion": true,
 			"of": map[string]interface{}{
-				"apiVersion": "v1", "kind": "Secret",
-				"resourceRef": map[string]interface{}{"name": p.adminSecretCopy},
+				"apiVersion": ofAPIVersion, "kind": ofKind,
+				"resourceRef": map[string]interface{}{"name": ofName},
 			},
 			"by": map[string]interface{}{
 				"apiVersion": pgSqlApiVersion, "kind": byKind,
 				"resourceRef": map[string]interface{}{"name": byName},
 			},
 		},
-	}}}
+	}}
 }
 
 // instanceParent is a PostgreSQLInstance, which composes the ProviderConfig itself.
