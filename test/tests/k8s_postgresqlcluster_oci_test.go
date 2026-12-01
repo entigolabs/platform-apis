@@ -122,13 +122,11 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	})
 
 	t.Run("backups", func(t *testing.T) {
-		// OCI takes 5 to over 15 minutes to switch backups off or on, after the provider's poll
-		// interval; each change gets 30 minutes.
 		for _, step := range []struct{ days, field, want string }{
 			{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
 		} {
 			patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
-			waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, 2*statusRetries)
+			waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, statusRetries)
 		}
 	})
 
