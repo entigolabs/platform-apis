@@ -297,9 +297,6 @@ func recreateRolloutZone(t *testing.T, cluster *terrak8s.KubectlOptions, target 
 	cleanupDeleteAndWait(t, cluster, ZoneKind, data.Name, rolloutCleanupRetries)
 	waitNoResourcesByLabel(t, cluster, target.kind, data.Name, rolloutCleanupRetries, 10*time.Second)
 	applyTemplate(t, cluster, template, data)
-	t.Cleanup(func() {
-		_, _ = terrak8s.RunKubectlAndGetOutputE(t, cluster, "delete", ZoneKind, data.Name, "--ignore-not-found", "--wait=false")
-	})
 }
 
 func zonePoolNames(zone string, pools []string) []string {
@@ -323,6 +320,10 @@ func initialNodes(state rolloutState, zonePools []string) map[string][]string {
 func testZoneRollout(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOptions) {
 	data := rolloutZoneData{Name: ZoneRolloutName, InstanceType: ZoneRolloutInstanceType, Revision: "1", Pools: ZoneRolloutPools}
 	zonePools := zonePoolNames(data.Name, data.Pools)
+	// Registered on the parent test, a subtest's cleanup would delete the Zone before the rollouts.
+	t.Cleanup(func() {
+		_, _ = terrak8s.RunKubectlAndGetOutputE(t, cluster, "delete", ZoneKind, data.Name, "--ignore-not-found", "--wait=false")
+	})
 
 	t.Run("setup", func(t *testing.T) {
 		recreateRolloutZone(t, cluster, awsRolloutTarget, ZoneRolloutTemplate, data)
