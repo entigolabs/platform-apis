@@ -117,11 +117,13 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	})
 
 	t.Run("backups", func(t *testing.T) {
+		// OCI takes 5 to over 15 minutes to switch backups off or on, after the provider's poll
+		// interval; each change gets 30 minutes.
 		for _, step := range []struct{ days, field, want string }{
 			{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
 		} {
 			patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
-			waitFieldEquals(t, ns, OCIDBSystemKind, db, backupPolicy+step.field, step.want, statusRetries, 10*time.Second)
+			waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, 2*statusRetries)
 		}
 	})
 
@@ -235,6 +237,32 @@ func testPostgreSQLClusterContents(t *testing.T, cluster, ns *terrak8s.KubectlOp
 		})
 		require.NoError(t, err)
 	})
+}
+
+// waitDBSystemField waits for a field of the DB system to reach want. When it does not, it logs
+// what the function asked for and what the provider reported, so a failure shows whether the
+// change reached OCI.
+func waitDBSystemField(t *testing.T, ns *terrak8s.KubectlOptions, db, fieldPath, want string, retries int) {
+	t.Helper()
+	_, err := retry.DoWithRetryE(t, fmt.Sprintf("%s/%s %s==%s", OCIDBSystemKind, db, fieldPath, want), retries, 10*time.Second,
+		func() (string, error) {
+			got, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", OCIDBSystemKind, db, "-o", fmt.Sprintf("jsonpath={%s}", fieldPath))
+			if err != nil {
+				return "", err
+			}
+			if got != want {
+				return "", fmt.Errorf("got %q, want %q", got, want)
+			}
+			return got, nil
+		})
+	if err != nil {
+		for _, f := range []string{".spec.forProvider.managementPolicy", ".status.atProvider.managementPolicy",
+			`.status.conditions[?(@.type=="Synced")]`, `.status.conditions[?(@.type=="LastAsyncOperation")]`} {
+			v, _ := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", OCIDBSystemKind, db, "-o", fmt.Sprintf("jsonpath={%s}", f))
+			t.Logf("%s/%s %s: %s", OCIDBSystemKind, db, f, v)
+		}
+	}
+	require.NoError(t, err, "%s/%s: field %s never reached %q", OCIDBSystemKind, db, fieldPath, want)
 }
 
 // firstSecret returns the first Secret whose name starts with prefix, as secret/<name>.
