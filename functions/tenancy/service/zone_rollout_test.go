@@ -423,6 +423,76 @@ func TestNodeGroupReplacement(t *testing.T) {
 			t.Errorf("other pool = %s, want rolled once nothing drains", v)
 		}
 	})
+
+	t.Run("node of a deleted node group holds the rest", func(t *testing.T) {
+		g.required = map[string][]resource.Required{ZoneNodesKey: {zoneNode("test-zone-default", old.name, false)}}
+		groups := generateNodeGroups(t, g)
+		if v := version(groups[otherKey]); v != "1.33" {
+			t.Errorf("other pool rolled to %s while the old nodes of a deleted group remain", v)
+		}
+		g.required = nil
+	})
+}
+
+func zoneNode(zonePool, nodeGroup string, cordoned bool) resource.Required {
+	node := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Node",
+		"metadata": map[string]any{"name": "node", "labels": map[string]any{
+			zonePoolAnnotation: zonePool,
+			eksNodeGroupLabel:  nodeGroup,
+		}},
+		"spec": map[string]any{"unschedulable": cordoned},
+	}}
+	return resource.Required{Resource: node}
+}
+
+func TestDrainingPools(t *testing.T) {
+	deleting := zoneNode("z-deleting", "group", false)
+	now := metav1.Now()
+	deleting.Resource.SetDeletionTimestamp(&now)
+	nodes := []resource.Required{
+		zoneNode("z-settled", "group", false),
+		zoneNode("z-cordoned", "group", true),
+		zoneNode("z-gone", "gone", false),
+		deleting,
+		{},
+	}
+	got := drainingPools(nodes, eksNodeGroupLabel, map[string]bool{"group": true})
+	want := map[string]bool{"z-cordoned": true, "z-gone": true, "z-deleting": true}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("draining pools (-want +got):\n%s", diff)
+	}
+	got = drainingPools(nodes, "", nil)
+	delete(want, "z-gone")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("draining pools without node groups (-want +got):\n%s", diff)
+	}
+}
+
+func TestDrainingPoolHoldsOtherPools(t *testing.T) {
+	candidates := func() []nodePoolCandidate {
+		var c []nodePoolCandidate
+		for _, pool := range []string{"z-a", "z-b"} {
+			c = append(c, nodePoolCandidate{key: pool, pool: pool, desired: rolloutDesired("1.35"),
+				observed: nodeGroupState{name: pool, version: "1.34"}.object()})
+		}
+		return c
+	}
+	r := testRollout()
+	r.draining = map[string]bool{"z-a": true}
+	objs := map[string]client.Object{}
+	r.apply(objs, candidates())
+	if version(objs["z-a"]) != "1.35" || version(objs["z-b"]) != "1.34" {
+		t.Errorf("a = %s, b = %s, want only the draining pool's own change", version(objs["z-a"]), version(objs["z-b"]))
+	}
+
+	r.draining = map[string]bool{"z-removed": true}
+	objs = map[string]client.Object{}
+	r.apply(objs, candidates())
+	if version(objs["z-a"]) != "1.34" || version(objs["z-b"]) != "1.34" {
+		t.Errorf("a = %s, b = %s, want both held while a removed pool drains", version(objs["z-a"]), version(objs["z-b"]))
+	}
 }
 
 func TestRetainedNodeGroupFollowsPoolChanges(t *testing.T) {

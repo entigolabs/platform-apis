@@ -54,6 +54,7 @@ const (
 	IngressClassParamsKey = "IngressClassParams"
 	ServiceKey            = "Services"
 	NodeGroupsKey         = "NodeGroups"
+	ZoneNodesKey          = "ZoneNodes"
 
 	HTTPRouteKey                 = "HTTPRoutes"
 	GatewayKey                   = "Gateways"
@@ -224,6 +225,10 @@ func (g zoneGenerator) getPoolAnnotations(zonePool string) map[string]string {
 	annotations := map[string]string{zonePoolAnnotation: zonePool}
 	maps.Copy(annotations, g.zoneAnnotations)
 	return annotations
+}
+
+func (g zoneGenerator) zonePool(pool v1alpha1.Pool) string {
+	return fmt.Sprintf("%s-%s", g.zone.Name, pool.Name)
 }
 
 func (g zoneGenerator) getPoolLabels(zonePool string) map[string]string {

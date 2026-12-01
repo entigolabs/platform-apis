@@ -61,23 +61,25 @@ func testPlatformApis(t *testing.T, e *env.Environment, only []string, z testZon
 	defer cancel()
 
 	t.Run("parallel-tests", func(t *testing.T) {
-		runSuite := func(name string, fn func(*testing.T, context.Context)) {
+		startSuite := func(name string, cancelOnFail bool, fn func(*testing.T, context.Context)) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				defer func() {
-					if t.Failed() {
+					if cancelOnFail && t.Failed() {
 						cancel()
 					}
 				}()
 				fn(t, ctx)
 			})
 		}
+		runSuite := func(name string, fn func(*testing.T, context.Context)) { startSuite(name, true, fn) }
 
 		if cfg.Has("zone") {
 			runSuite("zone", func(t *testing.T, ctx context.Context) { testZone(t, ctx, cluster, argocd, z) })
 		}
 		if cfg.Has("zone") && z.rollout {
-			runSuite("zone-rollout", func(t *testing.T, ctx context.Context) { testZoneRollout(t, ctx, cluster) })
+			// A failed rollout doesn't skip the other suites, as it fails late into the run.
+			startSuite("zone-rollout", false, func(t *testing.T, ctx context.Context) { testZoneRollout(t, ctx, cluster) })
 		}
 		if cfg.Has("postgresql") {
 			runSuite("postgresql", func(t *testing.T, ctx context.Context) { testPostgresql(t, ctx, cluster, argocd) })

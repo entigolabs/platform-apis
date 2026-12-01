@@ -110,6 +110,13 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 			maps.Copy(resources, awsSelectors(zone.Name, env))
 		}
 		maps.Copy(resources, service.AuthzSelectors(g.authz))
+		resources[service.ZoneNodesKey] = &fnv1.ResourceSelector{
+			Kind:       "Node",
+			ApiVersion: "v1",
+			Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
+				base.TenancyZoneLabel: zone.Name,
+			}}},
+		}
 
 		resources[service.IngressClassKey] = &fnv1.ResourceSelector{
 			Kind:       "IngressClass",

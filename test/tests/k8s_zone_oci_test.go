@@ -59,6 +59,9 @@ func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 		require.Equal(t, zonePool, nodePool, "pod %s/%s runs on node %s outside pool %s",
 			OCIZoneNamespace, OCIZonePodName, pod.Spec.NodeName, zonePool)
 	})
+	if t.Failed() {
+		return
+	}
 
 	t.Run("rollout", func(t *testing.T) {
 		testOCIZoneRollout(t, context.Background(), cluster)

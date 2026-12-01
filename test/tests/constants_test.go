@@ -115,11 +115,16 @@ const (
 	ZoneRolloutInstanceType    = "t3.medium"
 	ZoneRolloutNewInstanceType = "t3.large"
 	rolloutPollInterval        = 15 * time.Second
-	// 30 minutes for creating the node pools and their nodes
-	rolloutSetupRetries = 120
-	// 90 minutes for replacing the nodes of both pools one after another
-	rolloutRetries        = 360
+	// 20 minutes for creating the node pools and their nodes
+	rolloutSetupRetries = 80
+	// 40 minutes for replacing the nodes of both pools one after another
+	rolloutRetries        = 160
 	rolloutCleanupRetries = 120
+	// The waits end this long before the go test timeout, whose panic loses the failure details.
+	rolloutDeadlineMargin = 3 * time.Minute
+	// A node of a finished rollout can stay Ready while cordoned until Kubernetes notices its
+	// instance is gone, ~40-50s.
+	rolloutDrainGrace = 2 * time.Minute
 
 	// ── CronJob ───────────────────────────────────────────────────────────────
 

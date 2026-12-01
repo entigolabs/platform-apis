@@ -279,6 +279,7 @@ func (g awsZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		fields:     awsNodeGroupRolloutFields,
 		stateField: awsNodeGroupStateField,
 		busy:       g.hasDeletingNodeGroups(),
+		draining:   drainingPools(g.required[ZoneNodesKey], eksNodeGroupLabel, g.nodeGroupNames()),
 	}
 	subnetsResolved := g.computeSubnetsResolved()
 	var candidates []nodePoolCandidate
@@ -349,6 +350,22 @@ func (g awsZoneGenerator) hasDeletingNodeGroups() bool {
 	return false
 }
 
+// nodeGroupNames returns the EKS names of the zone's NodeGroups, including the ones being deleted.
+func (g awsZoneGenerator) nodeGroupNames() map[string]bool {
+	names := make(map[string]bool)
+	for _, ng := range g.required[NodeGroupsKey] {
+		if ng.Resource == nil {
+			continue
+		}
+		name := ng.Resource.GetAnnotations()[externalNameAnnotation]
+		if name == "" {
+			name = ng.Resource.GetName()
+		}
+		names[name] = true
+	}
+	return names
+}
+
 // computeSubnetsResolved reports whether every compute subnet has the status needed to select the
 // NodeGroup subnets, as a missing one would change the subnets and so replace the NodeGroups.
 func (g awsZoneGenerator) computeSubnetsResolved() bool {
@@ -370,7 +387,7 @@ func (g awsZoneGenerator) retainNodeGroups(pool v1alpha1.Pool, observedGroups ma
 		if ng == nil {
 			continue
 		}
-		candidates = append(candidates, nodePoolCandidate{key: key, desired: ng, observed: observedGroups[key]})
+		candidates = append(candidates, nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: ng, observed: observedGroups[key]})
 	}
 	return candidates, nil
 }
@@ -382,7 +399,7 @@ func (g awsZoneGenerator) getNodeGroupCandidate(pool v1alpha1.Pool, launchTempla
 		return nil, err
 	}
 	key = g.selectNodeGroupKey(pool.Name, key, ng, observedGroups)
-	candidate := nodePoolCandidate{key: key, desired: ng, observed: observedGroups[key]}
+	candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: ng, observed: observedGroups[key]}
 	if candidate.observed != nil {
 		ng.SetName(candidate.observed.GetName())
 	}

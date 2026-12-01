@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
+	"github.com/crossplane/function-sdk-go/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -27,6 +28,7 @@ const (
 	awsNodeGroupStateField     = "status"
 	ociNodePoolStateField      = "state"
 	awsNodeGroupSubnetIDsField = "subnetIds"
+	eksNodeGroupLabel          = "eks.amazonaws.com/nodegroup"
 )
 
 var (
@@ -46,10 +48,14 @@ type nodePoolRollout struct {
 	stateField string
 	// holds every change, e.g. while a NodeGroup that is being deleted drains its nodes
 	busy bool
+	// zone pools that still replace nodes, see drainingPools
+	draining map[string]bool
 }
 
 type nodePoolCandidate struct {
-	key      string
+	key string
+	// zone pool, <zone>-<pool>
+	pool     string
 	desired  *unstructured.Unstructured
 	observed *unstructured.Unstructured
 	// NodeGroups of the same pool that desired replaces, kept until desired has settled
@@ -66,10 +72,11 @@ type replacedNodePool struct {
 // for the rollout fields. A pool's own unsettled state doesn't hold its change, so a failed rollout
 // can be fixed. New pools are created right away as they don't replace nodes.
 func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodePoolCandidate) {
-	gate := rolloutGate{unsettled: make([]bool, len(candidates)), held: r.busy}
+	gate := rolloutGate{unsettled: make([]bool, len(candidates)), held: r.busy || r.drainingWithout(candidates)}
 	dropReplaced := make([]bool, len(candidates))
 	for i, candidate := range candidates {
 		gate.unsettled[i], dropReplaced[i] = r.inspect(candidate)
+		gate.unsettled[i] = gate.unsettled[i] || r.draining[candidate.pool]
 	}
 	// The replaced NodeGroups drain their nodes once dropped.
 	gate.held = gate.held || slices.Contains(dropReplaced, true)
@@ -98,6 +105,35 @@ func (r nodePoolRollout) inspect(candidate nodePoolCandidate) (unsettled, dropRe
 		}
 	}
 	return false, false
+}
+
+// drainingWithout reports whether a pool that is no longer among the candidates still replaces nodes.
+func (r nodePoolRollout) drainingWithout(candidates []nodePoolCandidate) bool {
+	for pool := range r.draining {
+		if !slices.ContainsFunc(candidates, func(c nodePoolCandidate) bool { return c.pool == pool }) {
+			return true
+		}
+	}
+	return false
+}
+
+// drainingPools returns the zone pools that still replace nodes: a node is cordoned or being deleted,
+// or it belongs to a node group that's not among groups, if given. A node pool resource can report
+// its rollout finished, or be gone, before its old nodes are drained.
+func drainingPools(nodes []resource.Required, groupLabel string, groups map[string]bool) map[string]bool {
+	pools := make(map[string]bool)
+	for _, node := range nodes {
+		if node.Resource == nil {
+			continue
+		}
+		labels := node.Resource.GetLabels()
+		unschedulable, _, _ := unstructured.NestedBool(node.Resource.Object, "spec", "unschedulable")
+		group, grouped := labels[groupLabel]
+		if unschedulable || node.Resource.GetDeletionTimestamp() != nil || (groups != nil && grouped && !groups[group]) {
+			pools[labels[zonePoolAnnotation]] = true
+		}
+	}
+	return pools
 }
 
 func (r nodePoolRollout) applyCandidate(objs map[string]client.Object, candidate nodePoolCandidate, gate *rolloutGate, i int) {

@@ -144,7 +144,7 @@ func (g ociZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 			continue
 		}
 		key := GetOCINodePoolKey(pool.Name)
-		candidate := nodePoolCandidate{key: key, desired: np}
+		candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np}
 		if observed, ok := g.observed[resource.Name(key)]; ok && observed.Resource != nil {
 			candidate.observed = &observed.Resource.Unstructured
 		}
@@ -154,6 +154,7 @@ func (g ociZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		log:        g.log,
 		fields:     ociNodePoolRolloutFields,
 		stateField: ociNodePoolStateField,
+		draining:   drainingPools(g.required[ZoneNodesKey], "", nil),
 	}.apply(objs, candidates)
 	return objs, nil
 }

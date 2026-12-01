@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -111,9 +112,8 @@ func observeRollout(t *testing.T, cluster *terrak8s.KubectlOptions, target rollo
 	return state, nil
 }
 
-// rolling returns, for each pool that is replacing nodes, the reason. A pool is rolling while it has
-// more than one node pool resource, one of them is being deleted or not settled, or one of its nodes
-// is cordoned while still Ready, i.e. being drained.
+// rolling returns, for each pool whose node pool resources are replacing nodes, the reason. A pool is
+// rolling while it has more than one node pool resource or one of them is being deleted or not settled.
 func (s rolloutState) rolling(target rolloutTarget) map[string]string {
 	reasons := map[string]string{}
 	for zonePool, items := range s.pools {
@@ -127,6 +127,12 @@ func (s rolloutState) rolling(target rolloutTarget) map[string]string {
 			}
 		}
 	}
+	return reasons
+}
+
+// draining returns, for each pool with a node that is cordoned while still Ready, the reason.
+func (s rolloutState) draining() map[string]string {
+	reasons := map[string]string{}
 	for zonePool, nodes := range s.nodes {
 		for _, node := range nodes {
 			if node.Spec.Unschedulable && node.condition("Ready") {
@@ -218,8 +224,9 @@ func watchRollout(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOp
 	zonePools []string, done func(rolloutState) error) {
 	t.Helper()
 	seen := map[string]bool{}
-	_, err := retry.DoWithRetryE(t, fmt.Sprintf("zone %s rollout", zone), rolloutRetries, rolloutPollInterval,
-		func() (string, error) {
+	drains := drainTracker{}
+	_, err := retry.DoWithRetryE(t, fmt.Sprintf("zone %s rollout", zone), retriesBeforeDeadline(t, rolloutRetries),
+		rolloutPollInterval, func() (string, error) {
 			if ctx.Err() != nil {
 				t.Skip("another suite failed")
 			}
@@ -227,18 +234,21 @@ func watchRollout(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOp
 			if err != nil {
 				return "", err
 			}
-			rolling := state.rolling(target)
-			if len(rolling) > 1 {
-				return "", retry.FatalError{Underlying: fmt.Errorf("more than one pool rolls at the same time: %v", rolling)}
+			rolling, draining := state.rolling(target), state.draining()
+			replacing := drains.replacing(rolling, draining, time.Now())
+			if len(replacing) > 1 {
+				return "", retry.FatalError{Underlying: fmt.Errorf(
+					"more than one pool rolls at the same time: resources %v, nodes %v", rolling, draining)}
 			}
-			for zonePool, reason := range rolling {
+			maps.Copy(draining, rolling)
+			for zonePool, reason := range draining {
 				if !seen[zonePool] {
 					t.Logf("zone %s pool %s started rolling: %s", zone, zonePool, reason)
 				}
 				seen[zonePool] = true
 			}
-			if len(rolling) > 0 {
-				return "", fmt.Errorf("rolling: %v", rolling)
+			if len(draining) > 0 {
+				return "", fmt.Errorf("rolling: %v", draining)
 			}
 			return "", done(state)
 		})
@@ -248,13 +258,50 @@ func watchRollout(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOp
 	}
 }
 
+// drainTracker tells apart the nodes a pool still drains after its node pool resources have settled.
+// Briefly that's the old node of a finished rollout, longer a rollout the resources don't show, e.g.
+// OKE node cycling that continues after the node pool is reported ACTIVE.
+type drainTracker map[string]time.Time
+
+// replacing returns the rolling pools and the pools that have drained nodes for rolloutDrainGrace
+// after their resources settled.
+func (d drainTracker) replacing(rolling, draining map[string]string, now time.Time) map[string]string {
+	replacing := maps.Clone(rolling)
+	for zonePool := range d {
+		if _, ok := draining[zonePool]; !ok || rolling[zonePool] != "" {
+			delete(d, zonePool)
+		}
+	}
+	for zonePool, reason := range draining {
+		if rolling[zonePool] != "" {
+			continue
+		}
+		if _, ok := d[zonePool]; !ok {
+			d[zonePool] = now
+		}
+		if now.Sub(d[zonePool]) >= rolloutDrainGrace {
+			replacing[zonePool] = reason
+		}
+	}
+	return replacing
+}
+
+// retriesBeforeDeadline limits the retries so that the wait fails before the go test timeout.
+func retriesBeforeDeadline(t *testing.T, retries int) int {
+	deadline, ok := t.Deadline()
+	if !ok {
+		return retries
+	}
+	return max(1, min(retries, int((time.Until(deadline)-rolloutDeadlineMargin)/rolloutPollInterval)))
+}
+
 // waitRolloutSettled waits until every pool has one settled node pool resource and a Ready node.
 func waitRolloutSettled(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOptions, target rolloutTarget, zone string,
 	zonePools []string) rolloutState {
 	t.Helper()
 	var state rolloutState
-	_, err := retry.DoWithRetryE(t, fmt.Sprintf("zone %s settled", zone), rolloutSetupRetries, rolloutPollInterval,
-		func() (string, error) {
+	_, err := retry.DoWithRetryE(t, fmt.Sprintf("zone %s settled", zone), retriesBeforeDeadline(t, rolloutSetupRetries),
+		rolloutPollInterval, func() (string, error) {
 			if ctx.Err() != nil {
 				t.Skip("another suite failed")
 			}
@@ -271,6 +318,9 @@ func waitRolloutSettled(t *testing.T, ctx context.Context, cluster *terrak8s.Kub
 func settledError(state rolloutState, target rolloutTarget, zonePools []string) error {
 	if rolling := state.rolling(target); len(rolling) > 0 {
 		return fmt.Errorf("rolling: %v", rolling)
+	}
+	if draining := state.draining(); len(draining) > 0 {
+		return fmt.Errorf("draining: %v", draining)
 	}
 	for _, zonePool := range zonePools {
 		if len(state.pools[zonePool]) != 1 {
