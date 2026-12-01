@@ -102,7 +102,7 @@ func (g *pgUserGenerator) checkSecret(required map[string][]resource.Required) e
 				return nil
 			}
 		}
-		return base.NotAccepted(fmt.Errorf("Secret %s already exists and does not belong to this user: set another secretName", r.Resource.GetName()))
+		return base.NotAccepted(fmt.Errorf("the Secret %s already exists and does not belong to this user: set another secretName", r.Resource.GetName()))
 	}
 	return nil
 }

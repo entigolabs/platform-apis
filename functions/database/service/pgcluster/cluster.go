@@ -211,7 +211,7 @@ func checkSecret(c *v1alpha2.PostgreSQLCluster, required map[string][]resource.R
 				return nil
 			}
 		}
-		return fmt.Errorf("Secret %s already exists and does not belong to this cluster: set another secretName", r.Resource.GetName())
+		return fmt.Errorf("the Secret %s already exists and does not belong to this cluster: set another secretName", r.Resource.GetName())
 	}
 	return nil
 }
