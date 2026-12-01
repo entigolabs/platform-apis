@@ -229,8 +229,19 @@ func testPostgreSQLClusterContents(t *testing.T, cluster, ns *terrak8s.KubectlOp
 
 	t.Run("deleted", func(t *testing.T) {
 		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, "--ignore-not-found")
-		cleanupDeleteAndWait(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30)
-		cleanupDeleteAndWait(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30)
+		// Each must go: one whose provider-sql resources cannot drop themselves keeps the cluster.
+		for _, o := range [][2]string{{PostgresqlDatabaseKind, PostgreSQLClusterDatabase}, {PostgresqlUserKind, PostgreSQLClusterUser}} {
+			_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", o[0], o[1], "--cascade=foreground", "--wait=false", "--ignore-not-found")
+			require.NoError(t, err)
+			_, err = retry.DoWithRetryE(t, fmt.Sprintf("%s/%s is gone", o[0], o[1]), 30, 10*time.Second, func() (string, error) {
+				out, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", o[0], o[1], "--ignore-not-found", "-o", "jsonpath={.metadata.name}")
+				if err != nil || out != "" {
+					return "", fmt.Errorf("%s/%s still exists", o[0], o[1])
+				}
+				return "", nil
+			})
+			require.NoError(t, err)
+		}
 		// The user's Secret is garbage-collected with its Role.
 		_, err := retry.DoWithRetryE(t, "the user's Secret is gone", 12, 10*time.Second, func() (string, error) {
 			if _, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "secret", PostgreSQLClusterUserSecret); err == nil {
