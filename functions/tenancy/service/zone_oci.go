@@ -154,6 +154,7 @@ func (g ociZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		log:        g.log,
 		fields:     ociNodePoolRolloutFields,
 		stateField: ociNodePoolStateField,
+		nodesField: ociNodePoolNodesField,
 		draining:   drainingPools(g.required[ZoneNodesKey], "", nil),
 	}.apply(objs, candidates)
 	return objs, nil

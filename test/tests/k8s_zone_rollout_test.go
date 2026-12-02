@@ -27,12 +27,14 @@ type rolloutTarget struct {
 	stateField string
 	// spec.forProvider fields that status.atProvider only shows once their rollout has finished
 	fields []string
+	// status.atProvider field listing the pool's instances with their stateField, if reported
+	nodesField string
 }
 
 var (
 	awsRolloutTarget = rolloutTarget{kind: NodeGroupKind, stateField: "status",
 		fields: []string{"launchTemplate", "version", "releaseVersion"}}
-	ociRolloutTarget = rolloutTarget{kind: OCINodePoolKind, stateField: "state",
+	ociRolloutTarget = rolloutTarget{kind: OCINodePoolKind, stateField: "state", nodesField: "nodes",
 		fields: []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}}
 )
 
@@ -157,6 +159,13 @@ func unsettledReason(target rolloutTarget, item rolloutObject) string {
 		desired, found := item.Spec.ForProvider[field]
 		if found && !containsJSON(desired, item.Status.AtProvider[field]) {
 			return field + " not applied yet"
+		}
+	}
+	nodes, _ := item.Status.AtProvider[target.nodesField].([]any)
+	for _, n := range nodes {
+		node, _ := n.(map[string]any)
+		if state, _ := node[target.stateField].(string); state != "ACTIVE" && state != "DELETED" {
+			return fmt.Sprintf("instance %v state %s", node["name"], state)
 		}
 	}
 	return ""

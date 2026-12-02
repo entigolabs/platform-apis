@@ -556,3 +556,45 @@ func TestNodeGroupsKeptWithUnresolvedSubnets(t *testing.T) {
 		t.Errorf("expected the observed node group kept as is, got %v", keysOf(groups))
 	}
 }
+
+func ociNodePool(nodeStates ...string) *unstructured.Unstructured {
+	var nodes []any
+	for _, state := range nodeStates {
+		nodes = append(nodes, map[string]any{"state": state})
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"generation": int64(1)},
+		"spec":     map[string]any{"forProvider": map[string]any{"kubernetesVersion": "v1.36.4"}},
+		"status": map[string]any{
+			"atProvider": map[string]any{"kubernetesVersion": "v1.36.4", "state": nodePoolActiveState, "nodes": nodes},
+			"conditions": []any{
+				map[string]any{"type": "Ready", "status": "True"},
+				map[string]any{"type": "Synced", "status": "True", "observedGeneration": float64(1)},
+			},
+		},
+	}}
+}
+
+func TestOCINodePoolSettledWithNodeStates(t *testing.T) {
+	r := nodePoolRollout{log: logging.NewNopLogger(), fields: ociNodePoolRolloutFields,
+		stateField: ociNodePoolStateField, nodesField: ociNodePoolNodesField}
+	tests := map[string]struct {
+		nodes []string
+		want  bool
+	}{
+		"active":                  {nodes: []string{"ACTIVE"}, want: true},
+		"cycled":                  {nodes: []string{"DELETED", "ACTIVE"}, want: true},
+		"no nodes reported":       {want: true},
+		"surge node creating":     {nodes: []string{"ACTIVE", "CREATING"}},
+		"old node deleting":       {nodes: []string{"DELETING", "ACTIVE"}},
+		"failing node":            {nodes: []string{"FAILING"}},
+		"node updating in cycles": {nodes: []string{"UPDATING"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := r.isSettled(ociNodePool(tt.nodes...)); got != tt.want {
+				t.Errorf("isSettled = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

@@ -27,6 +27,8 @@ const (
 	atProviderStatusSection    = "atProvider"
 	awsNodeGroupStateField     = "status"
 	ociNodePoolStateField      = "state"
+	ociNodePoolNodesField      = "nodes"
+	ociNodeDeletedState        = "DELETED"
 	awsNodeGroupSubnetIDsField = "subnetIds"
 	eksNodeGroupLabel          = "eks.amazonaws.com/nodegroup"
 )
@@ -46,6 +48,8 @@ type nodePoolRollout struct {
 	fields []string
 	// status.atProvider field holding the cloud lifecycle state
 	stateField string
+	// status.atProvider field listing the pool's instances with their stateField, if reported
+	nodesField string
 	// holds every change, e.g. while a NodeGroup that is being deleted drains its nodes
 	busy bool
 	// zone pools that still replace nodes, see drainingPools
@@ -201,6 +205,9 @@ func (r nodePoolRollout) isSettled(observed *unstructured.Unstructured) bool {
 	if !fieldsContained(observed, observed, r.fields, forProviderPath, atProviderPath) {
 		return false
 	}
+	if !r.nodesSettled(observed) {
+		return false
+	}
 	conditions, _, _ := unstructured.NestedSlice(observed.Object, "status", "conditions")
 	generation, _, _ := unstructured.NestedFieldNoCopy(observed.Object, "metadata", "generation")
 	ready, synced := false, false
@@ -227,6 +234,25 @@ func (r nodePoolRollout) isSettled(observed *unstructured.Unstructured) bool {
 		}
 	}
 	return ready && synced
+}
+
+// nodesSettled reports whether every instance the provider lists for the pool is active or deleted.
+// This shows a node cycle before the old nodes are cordoned.
+func (r nodePoolRollout) nodesSettled(observed *unstructured.Unstructured) bool {
+	if r.nodesField == "" {
+		return true
+	}
+	nodes, _, _ := unstructured.NestedSlice(observed.Object, "status", atProviderStatusSection, r.nodesField)
+	for _, n := range nodes {
+		node, ok := n.(map[string]any)
+		if !ok {
+			continue
+		}
+		if state := node[r.stateField]; state != nodePoolActiveState && state != ociNodeDeletedState {
+			return false
+		}
+	}
+	return true
 }
 
 var (
