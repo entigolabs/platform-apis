@@ -204,53 +204,105 @@ func testPostgreSQLClusterContents(t *testing.T, cluster, ns *terrak8s.KubectlOp
 	})
 
 	t.Run("login", func(t *testing.T) {
-		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, "--ignore-not-found", "--wait=true")
-		applyFile(t, cluster, "./templates/postgresqlcluster_oci_user_client.yaml")
-		_, err := retry.DoWithRetryE(t, "user's psql client succeeds", 30, 10*time.Second, func() (string, error) {
-			phase, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "pod", PostgreSQLClusterUserClient, "-o", "jsonpath={.status.phase}")
-			if err != nil {
-				return "", err
-			}
-			if phase == "Failed" {
-				logs, _ := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", PostgreSQLClusterUserClient)
-				return "", retry.FatalError{Underlying: fmt.Errorf("client failed: %s", logs)}
-			}
-			if phase != "Succeeded" {
-				return "", fmt.Errorf("phase=%q", phase)
-			}
-			return phase, nil
-		})
-		require.NoError(t, err)
-		logs, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", PostgreSQLClusterUserClient)
-		require.NoError(t, err)
-		require.Equal(t, PostgreSQLClusterUser+":"+PostgreSQLClusterDatabase+":1", strings.TrimSpace(logs),
+		logs := runClientPod(t, cluster, ns, PostgreSQLClusterUserClient, "./templates/postgresqlcluster_oci_user_client.yaml")
+		require.Equal(t, PostgreSQLClusterUser+":"+PostgreSQLClusterDatabase+":1", logs,
 			"the user logs in to its database, which has the extension")
 	})
 
-	t.Run("deleted", func(t *testing.T) {
-		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, "--ignore-not-found")
-		// Each must go: one whose provider-sql resources cannot drop themselves keeps the cluster.
-		for _, o := range [][2]string{{PostgresqlDatabaseKind, PostgreSQLClusterDatabase}, {PostgresqlUserKind, PostgreSQLClusterUser}} {
-			_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", o[0], o[1], "--cascade=foreground", "--wait=false", "--ignore-not-found")
-			require.NoError(t, err)
-			_, err = retry.DoWithRetryE(t, fmt.Sprintf("%s/%s is gone", o[0], o[1]), 30, 10*time.Second, func() (string, error) {
-				out, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", o[0], o[1], "--ignore-not-found", "-o", "jsonpath={.metadata.name}")
-				if err != nil || out != "" {
-					return "", fmt.Errorf("%s/%s still exists", o[0], o[1])
-				}
-				return "", nil
-			})
+	t.Run("changed", func(t *testing.T) {
+		// Changes to the running user and database, written in v1alpha2, reach PostgreSQL.
+		for _, p := range [][3]string{
+			{"postgresqlusers.v1alpha2.database.entigo.com", PostgreSQLClusterUser, `{"spec":{"createDb":true,"createRole":true}}`},
+			{"postgresqldatabases.v1alpha2.database.entigo.com", PostgreSQLClusterDatabase, `{"spec":{"extensions":["uuid-ossp","fuzzystrmatch"]}}`},
+		} {
+			_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "patch", p[0], p[1], "--type=merge", "-p", p[2])
 			require.NoError(t, err)
 		}
-		// The user's Secret is garbage-collected with its Role.
-		_, err := retry.DoWithRetryE(t, "the user's Secret is gone", 12, 10*time.Second, func() (string, error) {
-			if _, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "secret", PostgreSQLClusterUserSecret); err == nil {
-				return "", fmt.Errorf("secret %s still exists", PostgreSQLClusterUserSecret)
+		_, err := retry.DoWithRetryE(t, "the changes reach PostgreSQL", 18, 10*time.Second, func() (string, error) {
+			logs := runClientPod(t, cluster, ns, PostgreSQLClusterCheck, "./templates/postgresqlcluster_oci_contents_check.yaml")
+			if logs != "true:true:1" {
+				return "", fmt.Errorf("createdb:createrole:fuzzystrmatch = %q", logs)
 			}
-			return "", nil
+			return logs, nil
 		})
 		require.NoError(t, err)
+		waitSyncedAndReady(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30, 10*time.Second)
+		waitSyncedAndReady(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30, 10*time.Second)
 	})
+
+	remote := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, PostgreSQLClusterRemoteNamespace)
+	t.Run("other-namespace", func(t *testing.T) {
+		// A user in another namespace of the Zone reaches the cluster through a copy of its admin
+		// Secret and writes its login to the Secret it names.
+		applyFile(t, cluster, "./templates/postgresqlcluster_oci_remote_user.yaml")
+		waitSyncedAndReady(t, remote, PostgresqlUserKind, PostgreSQLClusterRemoteUser, 30, 10*time.Second)
+		require.Equal(t, PostgreSQLClusterRemoteSecret,
+			getField(t, remote, PostgresqlUserKind, PostgreSQLClusterRemoteUser, ".status.connectionSecret"))
+		for _, key := range []string{"username", "password", "endpoint"} {
+			waitFieldNonEmpty(t, remote, "secret", PostgreSQLClusterRemoteSecret, ".data."+key, 12, 10*time.Second)
+		}
+		waitFieldNonEmpty(t, remote, "secret", "user-"+PostgreSQLClusterRemoteUser+"-admin", ".data.password", 12, 10*time.Second)
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterUserClient, PostgreSQLClusterCheck, "--ignore-not-found")
+		// Each must go: one whose provider-sql resources cannot drop themselves keeps the cluster.
+		for _, o := range []struct {
+			opts       *terrak8s.KubectlOptions
+			kind, name string
+		}{
+			{ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase},
+			{ns, PostgresqlUserKind, PostgreSQLClusterUser},
+			{remote, PostgresqlUserKind, PostgreSQLClusterRemoteUser},
+		} {
+			_, err := terrak8s.RunKubectlAndGetOutputE(t, o.opts, "delete", o.kind, o.name, "--cascade=foreground", "--wait=false", "--ignore-not-found")
+			require.NoError(t, err)
+			waitGone(t, o.opts, o.kind, o.name, 30)
+		}
+		// Each user's Secret goes with its Role, and the copy of the admin Secret with the user.
+		waitGone(t, ns, "secret", PostgreSQLClusterUserSecret, 12)
+		waitGone(t, remote, "secret", PostgreSQLClusterRemoteSecret, 12)
+		waitGone(t, remote, "secret", "user-"+PostgreSQLClusterRemoteUser+"-admin", 12)
+	})
+}
+
+// waitGone fails the test unless kind/name is deleted within retries tries 10 seconds apart.
+func waitGone(t *testing.T, opts *terrak8s.KubectlOptions, kind, name string, retries int) {
+	t.Helper()
+	_, err := retry.DoWithRetryE(t, fmt.Sprintf("%s/%s is gone", kind, name), retries, 10*time.Second, func() (string, error) {
+		out, err := terrak8s.RunKubectlAndGetOutputE(t, opts, "get", kind, name, "--ignore-not-found", "-o", "jsonpath={.metadata.name}")
+		if err != nil || out != "" {
+			return "", fmt.Errorf("%s/%s still exists", kind, name)
+		}
+		return "", nil
+	})
+	require.NoError(t, err)
+}
+
+// runClientPod runs the pod in template to completion and returns its trimmed output; a failed
+// pod fails the test with its logs.
+func runClientPod(t *testing.T, cluster, ns *terrak8s.KubectlOptions, pod, template string) string {
+	t.Helper()
+	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
+	applyFile(t, cluster, template)
+	_, err := retry.DoWithRetryE(t, pod+" succeeds", 30, 10*time.Second, func() (string, error) {
+		phase, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+		if err != nil {
+			return "", err
+		}
+		if phase == "Failed" {
+			logs, _ := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", pod)
+			return "", retry.FatalError{Underlying: fmt.Errorf("%s failed: %s", pod, logs)}
+		}
+		if phase != "Succeeded" {
+			return "", fmt.Errorf("phase=%q", phase)
+		}
+		return phase, nil
+	})
+	require.NoError(t, err)
+	logs, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "logs", pod)
+	require.NoError(t, err)
+	return strings.TrimSpace(logs)
 }
 
 // waitDBSystemField waits for a field of the DB system to reach want. When it does not, it logs
@@ -349,10 +401,14 @@ func writeTemp(t *testing.T, content string) string {
 }
 
 func cleanupPostgreSQLClusterOCI(t *testing.T, cluster, ns *terrak8s.KubectlOptions) {
-	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterClient, PostgreSQLClusterUserClient, "--ignore-not-found")
+	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterClient, PostgreSQLClusterUserClient,
+		PostgreSQLClusterCheck, "--ignore-not-found")
 	// The cluster's users and databases block its deletion, so they go first.
+	remote := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, PostgreSQLClusterRemoteNamespace)
 	cleanupDeleteAndWait(t, ns, PostgresqlDatabaseKind, PostgreSQLClusterDatabase, 30)
 	cleanupDeleteAndWait(t, ns, PostgresqlUserKind, PostgreSQLClusterUser, 30)
+	cleanupDeleteAndWait(t, remote, PostgresqlUserKind, PostgreSQLClusterRemoteUser, 30)
+	_, _ = terrak8s.RunKubectlAndGetOutputE(t, cluster, "delete", "namespace", PostgreSQLClusterRemoteNamespace, "--ignore-not-found")
 	// Deletion protection is the default, so it is switched off before the cluster is deleted.
 	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "patch", PostgreSQLClusterKind, PostgreSQLClusterName,
 		"--type=merge", "-p", `{"spec":{"deletionProtection":false}}`)

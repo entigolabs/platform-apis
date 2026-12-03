@@ -115,8 +115,13 @@ const (
 	PostgreSQLClusterUserSecret = "pgc-oci-app"
 	PostgreSQLClusterUserClient = "pgc-oci-user-client"
 	PostgreSQLClusterDatabase   = "appdb"
-	OCIDBSystemKind             = "psqldbsystems.psql.oci.m.upbound.io"
-	PostgreSQLOCIConfigKind     = "postgresqlociconfigs.oci.database.entigo.com"
+	PostgreSQLClusterCheck      = "pgc-oci-contents-check"
+	// A user in another namespace of the Zone, with a Secret name of its own.
+	PostgreSQLClusterRemoteNamespace = "test-postgresqlcluster-remote"
+	PostgreSQLClusterRemoteUser      = "remote"
+	PostgreSQLClusterRemoteSecret    = "remote-login"
+	OCIDBSystemKind                  = "psqldbsystems.psql.oci.m.upbound.io"
+	PostgreSQLOCIConfigKind          = "postgresqlociconfigs.oci.database.entigo.com"
 
 	// ── CronJob ───────────────────────────────────────────────────────────────
 
