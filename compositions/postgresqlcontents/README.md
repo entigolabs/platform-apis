@@ -41,6 +41,17 @@ XRDs from this package, so the Kyverno policy `platform-apis-conversion-ca` writ
 and namespace into them on every write, and the webhook writes them once it starts. Without the
 webhook, no `v1alpha1` request and no read of an object stored before the upgrade succeeds.
 
+The upgrade is one-way. Deploying an older chart afterwards removes the webhook, but Kubernetes
+refuses to drop `v1alpha2` from a CRD whose `status.storedVersions` lists it, so Crossplane cannot
+apply the older package's definition, the CRDs keep calling the missing Service, and every request
+for either kind fails with `service "platform-apis-conversion" not found`. Going back takes, for
+each CRD:
+
+1. Set `spec.conversion.strategy` to `None` and make `v1alpha1` the storage version, so requests
+   succeed without the webhook.
+2. Rewrite each object as `v1alpha1`, which needs `spec.instanceRef` again, or delete it.
+3. Set `status.storedVersions` to `[v1alpha1]`; Crossplane then applies the older definition.
+
 ## On a PostgreSQLCluster
 
 ```yaml
@@ -74,7 +85,9 @@ spec:
 
 Each object composes its own provider-sql `ProviderConfig` from the cluster's admin Secret, and
 waits until the cluster is ready and the Secret holds a password; an observed cluster's Secret has
-none until its owner writes one.
+none until its owner writes one. A `Usage` keeps the `ProviderConfig` until the last provider-sql
+resource that drops something in PostgreSQL through it is gone: the user's Role, or the database's
+Grant and each extension.
 
 A cluster in another namespace is followed only when both namespaces carry the same
 `tenancy.entigo.com/zone` label; otherwise the object creates nothing and reports
