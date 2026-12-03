@@ -158,7 +158,7 @@ func unsettledReason(target rolloutTarget, item rolloutObject) string {
 	for _, field := range target.fields {
 		desired, found := item.Spec.ForProvider[field]
 		if found && !containsJSON(desired, item.Status.AtProvider[field]) {
-			return field + " not applied yet"
+			return fmt.Sprintf("%s not applied yet: spec %v, provider %v", field, desired, item.Status.AtProvider[field])
 		}
 	}
 	nodes, _ := item.Status.AtProvider[target.nodesField].([]any)
