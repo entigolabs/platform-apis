@@ -16,6 +16,8 @@ import (
 type testZones struct {
 	prefix, domain, gateway, gatewayNamespace, serviceIngressClass string
 	secretStoreWrite                                               bool
+	// runs the node rollout test, which takes long enough to be run in one environment only
+	rollout bool
 }
 
 type zoneApplicationData struct {

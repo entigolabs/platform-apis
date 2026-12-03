@@ -162,6 +162,9 @@ func TestGenerateZoneObjectsOCI(t *testing.T) {
 			"minSize":                      "1",
 			"maxSize":                      "3",
 		},
+		"nodePoolCyclingDetails": []any{map[string]any{
+			"isNodeCyclingEnabled": true, "maximumSurge": "1", "maximumUnavailable": "0",
+		}},
 	}
 	got, _, _ := unstructured.NestedMap(np.Object, "spec", "forProvider")
 	if diff := cmp.Diff(want, got); diff != "" {

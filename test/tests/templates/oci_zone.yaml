@@ -5,16 +5,19 @@ metadata:
   name: oci
 spec:
   pools:
-  - name: default
+{{- range .Pools }}
+  - name: {{ . }}
     requirements:
     - key: instance-type
       values:
       - VM.Standard.E4.Flex
     - key: oci/ocpus
       value: 1
+    # the rollout test switches the memory to cycle the nodes of every pool
     - key: oci/memory-gb
-      value: 8
+      value: {{ $.MemoryGB }}
     - key: min-size
       value: 1
     - key: max-size
       value: 1
+{{- end }}
