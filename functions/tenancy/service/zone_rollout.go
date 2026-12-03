@@ -236,6 +236,29 @@ func (r nodePoolRollout) isSettled(observed *unstructured.Unstructured) bool {
 	return ready && synced
 }
 
+// updating reports whether the provider hasn't yet applied the latest spec of observed. A failed
+// apply doesn't count, so that a broken resource doesn't hold the rollouts forever.
+func updating(observed *unstructured.Unstructured) bool {
+	conditions, _, _ := unstructured.NestedSlice(observed.Object, "status", "conditions")
+	for _, c := range conditions {
+		condition, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch condition[conditionTypeKey] {
+		case conditionTypeSynced:
+			if generation := toInt64(condition[observedGenerationKey]); generation != 0 && generation < observed.GetGeneration() {
+				return true
+			}
+		case asyncOperationType:
+			if condition[conditionReasonKey] == asyncOperationOngoing {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // nodesSettled reports whether every instance the provider lists for the pool is active or deleted.
 // This shows a node cycle before the old nodes are cordoned.
 func (r nodePoolRollout) nodesSettled(observed *unstructured.Unstructured) bool {

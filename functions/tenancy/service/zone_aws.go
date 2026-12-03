@@ -278,7 +278,7 @@ func (g awsZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		log:        g.log,
 		fields:     awsNodeGroupRolloutFields,
 		stateField: awsNodeGroupStateField,
-		busy:       g.hasDeletingNodeGroups(),
+		busy:       g.hasDeletingNodeGroups() || g.launchTemplatesUpdating(),
 		draining:   drainingPools(g.required[ZoneNodesKey], eksNodeGroupLabel, g.nodeGroupNames()),
 	}
 	subnetsResolved := g.computeSubnetsResolved()
@@ -344,6 +344,20 @@ func (g awsZoneGenerator) observedNodeGroups(poolName string) map[string]*unstru
 func (g awsZoneGenerator) hasDeletingNodeGroups() bool {
 	for _, ng := range g.required[NodeGroupsKey] {
 		if ng.Resource != nil && ng.Resource.GetDeletionTimestamp() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// launchTemplatesUpdating reports whether a pool's LaunchTemplate is getting a new version. Holding
+// until all are done keeps the release order fixed. Otherwise a later pool can be released before an
+// earlier pool's change shows up, and the next reconcile, reading the released NodeGroup's old spec
+// from Crossplane's cache, releases the earlier pool too and reverts the later one.
+func (g awsZoneGenerator) launchTemplatesUpdating() bool {
+	for _, pool := range g.zone.Spec.Pools {
+		observed, ok := g.observed[resource.Name(GetLaunchTemplateKey(g.zone.Name, pool.Name))]
+		if ok && observed.Resource != nil && updating(&observed.Resource.Unstructured) {
 			return true
 		}
 	}

@@ -517,6 +517,45 @@ func TestRetainedNodeGroupFollowsPoolChanges(t *testing.T) {
 	}
 }
 
+func TestLaunchTemplateUpdateHoldsRollouts(t *testing.T) {
+	launchTemplate := func(generation int64, observedGeneration float64, asyncReason string) resource.ObservedComposed {
+		return resource.ObservedComposed{Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+			"metadata": map[string]any{"generation": generation},
+			"status": map[string]any{
+				"atProvider": map[string]any{"latestVersion": float64(2)},
+				"conditions": []any{
+					map[string]any{"type": "Synced", "status": "True", "observedGeneration": observedGeneration},
+					map[string]any{"type": "AsyncOperation", "status": "True", "reason": asyncReason},
+				},
+			},
+		}}}}
+	}
+	tests := []struct {
+		name        string
+		other       resource.ObservedComposed
+		wantVersion string
+	}{
+		{name: "other launch template settled", other: launchTemplate(2, 2, "Finished"), wantVersion: "2"},
+		{name: "other launch template spec not observed yet", other: launchTemplate(2, 1, "Finished"), wantVersion: "1"},
+		{name: "other launch template async update running", other: launchTemplate(2, 2, asyncOperationOngoing), wantVersion: "1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			other := testPool(nil)
+			other.Name = "other"
+			g := newRolloutAWSGenerator(testPool(nil), other)
+			g.observed[resource.Name(GetLaunchTemplateKey("test-zone", "default"))] = launchTemplate(2, 2, "Finished")
+			g.observed[resource.Name(GetLaunchTemplateKey("test-zone", "other"))] = tt.other
+			g.observed[resource.Name(legacyKey("default"))] = nodeGroupState{name: "existing", version: "1.34"}.composed()
+			ng := generateNodeGroups(t, g)[legacyKey("default")]
+			launchTemplates, _, _ := unstructured.NestedSlice(ng.Object, "spec", "forProvider", "launchTemplate")
+			if got := launchTemplates[0].(map[string]any)["version"]; got != tt.wantVersion {
+				t.Errorf("launch template version = %v, want %s", got, tt.wantVersion)
+			}
+		})
+	}
+}
+
 func TestNodeGroupsKeptWithoutLaunchTemplateVersion(t *testing.T) {
 	key := legacyKey("default")
 	tests := []struct {
