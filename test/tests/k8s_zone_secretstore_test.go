@@ -62,7 +62,7 @@ func testZoneSecretStore(t *testing.T, cluster *terrak8s.KubectlOptions, z testZ
 
 func applySecretStoreTemplate(t *testing.T, opts *terrak8s.KubectlOptions, template string, data secretStoreData) {
 	t.Helper()
-	applyFile(t, opts, writeTempYAML(t, renderTemplate(t, "./templates/"+template, data)))
+	applyTemplate(t, opts, "./templates/"+template, data)
 }
 
 // pushSecretFixture creates an AWS secret, tagged entigo:zone=<zone> unless zone is empty.

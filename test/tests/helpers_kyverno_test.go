@@ -180,6 +180,12 @@ func renderTemplate(t *testing.T, templatePath string, data interface{}) string 
 	return buf.String()
 }
 
+// applyTemplate renders templatePath with data and applies the result.
+func applyTemplate(t *testing.T, opts *terrak8s.KubectlOptions, templatePath string, data interface{}) {
+	t.Helper()
+	applyFile(t, opts, writeTempYAML(t, renderTemplate(t, templatePath, data)))
+}
+
 // nsYAML renders the kyverno_namespace.yaml template.
 // When Zone is empty the zone label is omitted (missing zone label test).
 func nsYAML(t *testing.T, data kyvernoNsData) string {

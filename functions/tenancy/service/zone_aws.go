@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -273,28 +274,273 @@ func (g awsZoneGenerator) generateNodePools() (map[string]client.Object, error) 
 		"ecr-proxy")
 	accessEntry := g.getAccessEntry(g.zone.Name)
 	objs[GetAccessentryKey(g.zone.Name)] = accessEntry
+	rollout := nodePoolRollout{
+		log:        g.log,
+		fields:     awsNodeGroupRolloutFields,
+		stateField: awsNodeGroupStateField,
+		busy:       g.hasDeletingNodeGroups() || g.launchTemplatesUpdating(),
+		draining:   drainingPools(g.required[ZoneNodesKey], eksNodeGroupLabel, g.nodeGroupNames()),
+	}
+	subnetsResolved := g.computeSubnetsResolved()
+	var candidates []nodePoolCandidate
 	for _, pool := range g.zone.Spec.Pools {
-		launchTemplate, ok := g.observed[resource.Name(GetLaunchTemplateKey(g.zone.Name, pool.Name))]
-		if !ok || launchTemplate.Resource == nil || launchTemplate.Resource.Object == nil {
-			continue
-		}
-		var launchTemplateObj ec2v1beta1.LaunchTemplate
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(launchTemplate.Resource.Object, &launchTemplateObj); err != nil {
+		observedGroups := g.observedNodeGroups(pool.Name)
+		launchTemplateObj, err := g.getObservedLaunchTemplate(pool.Name)
+		if err != nil {
 			return nil, err
 		}
-		if launchTemplateObj.Status.AtProvider.LatestVersion == nil {
+		if launchTemplateObj == nil || launchTemplateObj.Status.AtProvider.LatestVersion == nil || !subnetsResolved {
+			// The NodeGroup can't be generated yet, keep the existing ones as they are.
+			retained, err := g.retainNodeGroups(pool, observedGroups)
+			if err != nil {
+				return nil, err
+			}
+			candidates = append(candidates, retained...)
 			continue
 		}
-		key, ng, err := g.getNodeGroup(pool, launchTemplateObj)
+		candidate, err := g.getNodeGroupCandidate(pool, *launchTemplateObj, observedGroups)
+		if err != nil {
+			return nil, err
+		}
+		if candidate != nil {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	rollout.apply(objs, candidates)
+	return objs, nil
+}
+
+var nodeGroupHashPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+func (g awsZoneGenerator) getObservedLaunchTemplate(poolName string) (*ec2v1beta1.LaunchTemplate, error) {
+	observed, ok := g.observed[resource.Name(GetLaunchTemplateKey(g.zone.Name, poolName))]
+	if !ok || observed.Resource == nil || observed.Resource.Object == nil {
+		return nil, nil
+	}
+	var launchTemplate ec2v1beta1.LaunchTemplate
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(observed.Resource.Object, &launchTemplate); err != nil {
+		return nil, err
+	}
+	return &launchTemplate, nil
+}
+
+// observedNodeGroups returns the pool's observed NodeGroups by resource name.
+func (g awsZoneGenerator) observedNodeGroups(poolName string) map[string]*unstructured.Unstructured {
+	prefix := GetNodeGroupKey(poolName, "")
+	groups := make(map[string]*unstructured.Unstructured)
+	for name, observed := range g.observed {
+		key := string(name)
+		if observed.Resource == nil || !strings.HasPrefix(key, prefix) ||
+			!nodeGroupHashPattern.MatchString(strings.TrimPrefix(key, prefix)) {
+			continue
+		}
+		groups[key] = &observed.Resource.Unstructured
+	}
+	return groups
+}
+
+// hasDeletingNodeGroups reports whether a NodeGroup of the zone is being deleted. Crossplane stops
+// observing a NodeGroup once it's removed from desired, while EKS still drains its nodes.
+func (g awsZoneGenerator) hasDeletingNodeGroups() bool {
+	for _, ng := range g.required[NodeGroupsKey] {
+		if ng.Resource != nil && ng.Resource.GetDeletionTimestamp() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// launchTemplatesUpdating reports whether a pool's LaunchTemplate is getting a new version. Holding
+// until all are done keeps the release order fixed. Otherwise a later pool can be released before an
+// earlier pool's change shows up, and the next reconcile, reading the released NodeGroup's old spec
+// from Crossplane's cache, releases the earlier pool too and reverts the later one.
+func (g awsZoneGenerator) launchTemplatesUpdating() bool {
+	for _, pool := range g.zone.Spec.Pools {
+		observed, ok := g.observed[resource.Name(GetLaunchTemplateKey(g.zone.Name, pool.Name))]
+		if ok && observed.Resource != nil && updating(&observed.Resource.Unstructured) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeGroupNames returns the EKS names of the zone's NodeGroups, including the ones being deleted.
+func (g awsZoneGenerator) nodeGroupNames() map[string]bool {
+	names := make(map[string]bool)
+	for _, ng := range g.required[NodeGroupsKey] {
+		if ng.Resource == nil {
+			continue
+		}
+		name := ng.Resource.GetAnnotations()[externalNameAnnotation]
+		if name == "" {
+			name = ng.Resource.GetName()
+		}
+		names[name] = true
+	}
+	return names
+}
+
+// computeSubnetsResolved reports whether every compute subnet has the status needed to select the
+// NodeGroup subnets, as a missing one would change the subnets and so replace the NodeGroups.
+func (g awsZoneGenerator) computeSubnetsResolved() bool {
+	for _, subnet := range g.computeSubnets {
+		if subnet.Status.AtProvider.ID == nil || subnet.Status.AtProvider.AvailabilityZone == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (g awsZoneGenerator) retainNodeGroups(pool v1alpha1.Pool, observedGroups map[string]*unstructured.Unstructured) ([]nodePoolCandidate, error) {
+	var candidates []nodePoolCandidate
+	for _, key := range slices.Sorted(maps.Keys(observedGroups)) {
+		ng, err := g.retainedNodeGroup(pool, observedGroups[key])
 		if err != nil {
 			return nil, err
 		}
 		if ng == nil {
 			continue
 		}
-		objs[key] = ng
+		candidates = append(candidates, nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: ng, observed: observedGroups[key]})
 	}
-	return objs, nil
+	return candidates, nil
+}
+
+func (g awsZoneGenerator) getNodeGroupCandidate(pool v1alpha1.Pool, launchTemplate ec2v1beta1.LaunchTemplate,
+	observedGroups map[string]*unstructured.Unstructured) (*nodePoolCandidate, error) {
+	key, ng, err := g.getNodeGroup(pool, launchTemplate)
+	if err != nil || ng == nil {
+		return nil, err
+	}
+	key = g.selectNodeGroupKey(pool.Name, key, ng, observedGroups)
+	candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: ng, observed: observedGroups[key]}
+	if candidate.observed != nil {
+		ng.SetName(candidate.observed.GetName())
+	}
+	var replacedSize float64
+	for _, oldKey := range slices.Sorted(maps.Keys(observedGroups)) {
+		if oldKey == key {
+			continue
+		}
+		old := observedGroups[oldKey]
+		retained, err := g.retainedNodeGroup(pool, old)
+		if err != nil {
+			return nil, err
+		}
+		if candidate.replaced == nil {
+			candidate.replaced = make(map[string]replacedNodePool)
+		}
+		candidate.replaced[oldKey] = replacedNodePool{retained: retained, observed: old}
+		replacedSize += nodeGroupDesiredSize(old)
+	}
+	if candidate.observed == nil && replacedSize > 0 {
+		seedDesiredSize(ng, replacedSize)
+	}
+	return &candidate, nil
+}
+
+// selectNodeGroupKey keeps the observed NodeGroup that has the fields EKS can't update in place.
+// Otherwise a new NodeGroup replaces the observed ones.
+func (g awsZoneGenerator) selectNodeGroupKey(poolName, key string, desired *unstructured.Unstructured,
+	observedGroups map[string]*unstructured.Unstructured) string {
+	for _, observedKey := range slices.Sorted(maps.Keys(observedGroups)) {
+		if forceNewFieldsMatch(desired, observedGroups[observedKey]) {
+			return observedKey
+		}
+	}
+	if _, taken := observedGroups[key]; !taken {
+		return key
+	}
+	hash := forceNewFieldsHash(desired)
+	desired.SetName(fmt.Sprintf("%s-%s-%s", g.zone.GetName(), poolName, hash))
+	return GetNodeGroupKey(poolName, hash)
+}
+
+func forceNewFieldsMatch(desired, observed *unstructured.Unstructured) bool {
+	for _, field := range awsNodeGroupForceNewFields {
+		path := append(slices.Clone(forProviderPath), field)
+		d, found, _ := unstructured.NestedFieldNoCopy(desired.Object, path...)
+		if !found {
+			continue
+		}
+		o, _, _ := unstructured.NestedFieldNoCopy(observed.Object, path...)
+		if field == awsNodeGroupSubnetIDsField {
+			d, o = sortedStrings(d), sortedStrings(o)
+		}
+		if !containsValue(d, o) {
+			return false
+		}
+	}
+	return true
+}
+
+func forceNewFieldsHash(desired *unstructured.Unstructured) string {
+	var values []any
+	for _, field := range awsNodeGroupForceNewFields {
+		value, _, _ := unstructured.NestedFieldNoCopy(desired.Object, append(slices.Clone(forProviderPath), field)...)
+		if field == awsNodeGroupSubnetIDsField {
+			value = sortedStrings(value)
+		}
+		values = append(values, value)
+	}
+	data, _ := json.Marshal(values)
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])[:8]
+}
+
+func sortedStrings(value any) any {
+	items, ok := value.([]any)
+	if !ok {
+		return value
+	}
+	var values []string
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			values = append(values, s)
+		}
+	}
+	slices.Sort(values)
+	sorted := make([]any, len(values))
+	for i, v := range values {
+		sorted[i] = v
+	}
+	return sorted
+}
+
+func nodeGroupDesiredSize(observed *unstructured.Unstructured) float64 {
+	configs, _, _ := unstructured.NestedSlice(observed.Object, append(slices.Clone(atProviderPath), "scalingConfig")...)
+	if len(configs) == 0 {
+		return 0
+	}
+	config, _ := configs[0].(map[string]any)
+	return float64(toInt64(config["desiredSize"]))
+}
+
+// seedDesiredSize creates the replacing NodeGroup with the size of the replaced ones, within its limits.
+func seedDesiredSize(ng *unstructured.Unstructured, size float64) {
+	configs, _, _ := unstructured.NestedSlice(ng.Object, append(slices.Clone(forProviderPath), "scalingConfig")...)
+	if len(configs) == 0 {
+		return
+	}
+	config, _ := configs[0].(map[string]any)
+	minSize, maxSize := float64(toInt64(config["minSize"])), float64(toInt64(config["maxSize"]))
+	size = min(max(size, minSize), maxSize)
+	_ = unstructured.SetNestedSlice(ng.Object, []any{map[string]any{"desiredSize": size}}, "spec", "initProvider", "scalingConfig")
+}
+
+// retainedNodeGroup generates the pool's NodeGroup with the observed values of the fields that would
+// replace its nodes or the group itself, so that only the other pool changes reach it.
+func (g awsZoneGenerator) retainedNodeGroup(pool v1alpha1.Pool, observed *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	launchTemplate := ec2v1beta1.LaunchTemplate{}
+	launchTemplate.Status.AtProvider.LatestVersion = base.Float64Ptr(0)
+	_, ng, err := g.getNodeGroup(pool, launchTemplate)
+	if err != nil || ng == nil {
+		return nil, err
+	}
+	copyFields(ng, observed, slices.Concat(awsNodeGroupRolloutFields, awsNodeGroupForceNewFields))
+	unstructured.RemoveNestedField(ng.Object, "spec", "initProvider")
+	ng.SetName(observed.GetName())
+	return ng, nil
 }
 
 func (g awsZoneGenerator) getIAMRole(name, assumeRolePolicy string) *iamv1beta1.Role {
@@ -403,7 +649,7 @@ func (g awsZoneGenerator) getAccessEntry(name string) client.Object {
 	}
 }
 
-func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2v1beta1.LaunchTemplate) (string, client.Object, error) {
+func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2v1beta1.LaunchTemplate) (string, *unstructured.Unstructured, error) {
 	zoneName := g.zone.GetName()
 	zonePool := fmt.Sprintf("%s-%s", zoneName, pool.Name)
 	version := strconv.FormatFloat(*launchTemplateObj.Status.AtProvider.LatestVersion, 'f', -1, 64)

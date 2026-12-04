@@ -52,13 +52,9 @@ func nodeGroupReleaseVersion(t *testing.T, g awsZoneGenerator, pool v1alpha1.Poo
 	lt := ec2v1beta1.LaunchTemplate{}
 	lt.Status.AtProvider.LatestVersion = &ltVersion
 
-	_, obj, err := g.getNodeGroup(pool, lt)
+	_, u, err := g.getNodeGroup(pool, lt)
 	if err != nil {
 		t.Fatalf("getNodeGroup: %v", err)
-	}
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok {
-		t.Fatalf("expected *unstructured.Unstructured, got %T", obj)
 	}
 	rv, found, err := unstructured.NestedString(u.Object, "spec", "forProvider", "releaseVersion")
 	if err != nil {

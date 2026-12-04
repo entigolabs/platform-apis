@@ -107,9 +107,16 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 		if g.cloudProvider == apis.CloudProviderOCI {
 			maps.Copy(resources, ociSelectors(env))
 		} else {
-			maps.Copy(resources, awsSelectors(env))
+			maps.Copy(resources, awsSelectors(zone.Name, env))
 		}
 		maps.Copy(resources, service.AuthzSelectors(g.authz))
+		resources[service.ZoneNodesKey] = &fnv1.ResourceSelector{
+			Kind:       "Node",
+			ApiVersion: "v1",
+			Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
+				base.TenancyZoneLabel: zone.Name,
+			}}},
+		}
 
 		resources[service.IngressClassKey] = &fnv1.ResourceSelector{
 			Kind:       "IngressClass",
@@ -150,9 +157,16 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 	}
 }
 
-func awsSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
+func awsSelectors(zoneName string, env apis.Environment) map[string]*fnv1.ResourceSelector {
 	resources := make(map[string]*fnv1.ResourceSelector)
 	resources[service.VPCKey] = base.RequiredClusterVPC(env.VPC)
+	resources[service.NodeGroupsKey] = &fnv1.ResourceSelector{
+		Kind:       "NodeGroup",
+		ApiVersion: "eks.aws.upbound.io/v1beta1",
+		Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
+			"crossplane.io/composite": zoneName,
+		}}},
+	}
 	if env.DataKMSAlias != "" {
 		resources[service.KMSDataAliasKey] = &fnv1.ResourceSelector{
 			Kind:       "Alias",

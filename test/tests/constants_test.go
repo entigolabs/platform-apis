@@ -102,6 +102,30 @@ const (
 	OCIZonePool      = "default"
 	OCIZoneNamespace = "oci1"
 	OCIZonePodName   = "oci1-pause"
+	OCIZoneTemplate  = "./templates/oci_zone.yaml"
+	OCIZoneMemoryGB  = 8
+	// the rollout test switches between the two
+	OCIZoneRolloutMemoryGB = 12
+
+	// ── Zone rollout ─────────────────────────────────────────────────────────
+
+	zoneLabelKey               = "tenancy.entigo.com/zone"
+	zonePoolKey                = "tenancy.entigo.com/zone-pool"
+	ZoneRolloutName            = "rollout"
+	ZoneRolloutTemplate        = "./templates/zone_rollout.yaml"
+	ZoneRolloutInstanceType    = "t3.medium"
+	ZoneRolloutNewInstanceType = "t3.large"
+	rolloutPollInterval        = 15 * time.Second
+	// 20 minutes for creating the node pools and their nodes
+	rolloutSetupRetries = 80
+	// 40 minutes for replacing the nodes of both pools one after another
+	rolloutRetries        = 160
+	rolloutCleanupRetries = 120
+	// The waits end this long before the go test timeout, whose panic loses the failure details.
+	rolloutDeadlineMargin = 3 * time.Minute
+	// A node of a finished rollout can stay Ready while cordoned until Kubernetes notices its
+	// instance is gone, ~40-50s.
+	rolloutDrainGrace = 2 * time.Minute
 
 	// ── PostgreSQLCluster on OCI ─────────────────────────────────────────────
 
@@ -326,4 +350,10 @@ const (
 	WebAccessVirtualSvcKind   = "virtualservices.networking.istio.io"
 	WebAccessServiceEntryKind = "serviceentries.networking.istio.io"
 	WebAccessDestRuleKind     = "destinationrules.networking.istio.io"
+)
+
+// Pools of the Zones the rollout tests change together.
+var (
+	ZoneRolloutPools = []string{"first", "second"}
+	OCIZonePools     = []string{OCIZonePool, "second"}
 )
