@@ -523,7 +523,7 @@ rules:
   resources: ["repositories"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["database.entigo.com"]
-  resources: ["postgresqldatabases", "pginstances", "postgresqlusers", "valkeyinstances"]
+  resources: ["postgresqldatabases", "pginstances", "postgresqlusers", "postgresqlclusters", "valkeyinstances"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["queue.entigo.com"]
   resources: ["topics", "kafkausers"]
@@ -1184,10 +1184,15 @@ spec:
 {{- if .Values.repository.install }}
   {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "artifact.entigo.com" "version" "v1alpha1" "resource" "repositories"        "kind" "Repository") }}
 {{- end }}
+{{- if or .Values.postgresql.install .Values.postgresqlcluster.install }}
+  {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha2" "resource" "postgresqldatabases" "kind" "PostgreSQLDatabase") }}
+  {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha2" "resource" "postgresqlusers"     "kind" "PostgreSQLUser") }}
+{{- end }}
 {{- if .Values.postgresql.install }}
-  {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha1" "resource" "postgresqldatabases" "kind" "PostgreSQLDatabase") }}
   {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha1" "resource" "pginstances"         "kind" "PostgreSQLInstance") }}
-  {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha1" "resource" "postgresqlusers"     "kind" "PostgreSQLUser") }}
+{{- end }}
+{{- if .Values.postgresqlcluster.install }}
+  {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha2" "resource" "postgresqlclusters"  "kind" "PostgreSQLCluster") }}
 {{- end }}
 {{- if .Values.valkey.install }}
   {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "database.entigo.com" "version" "v1alpha1" "resource" "valkeyinstances"     "kind" "ValkeyInstance") }}

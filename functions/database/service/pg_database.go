@@ -6,38 +6,46 @@ import (
 	"strings"
 
 	postgresv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/postgresql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
 	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
 	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
+	"github.com/entigolabs/platform-apis/apis/v1alpha2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type pgDatabaseGenerator struct {
-	pgDatabase         v1alpha1.PostgreSQLDatabase
-	ownerRole          postgresv1alpha1.Role
-	providerConfigName string
-	dbDisplayName      string
+	pgDatabase    v1alpha1.PostgreSQLDatabase
+	ownerRole     postgresv1alpha1.Role
+	parent        pgParent
+	dbDisplayName string
 }
 
+// GeneratePgDatabaseObjects composes a database and its extensions. A database whose parent is
+// today's PostgreSQLInstance keeps today's behaviour; one on a PostgreSQLCluster also composes its
+// own ProviderConfig.
 func GeneratePgDatabaseObjects(
-	pgDatabase v1alpha1.PostgreSQLDatabase,
+	database v1alpha2.PostgreSQLDatabase,
 	required map[string][]resource.Required,
+	observed map[resource.Name]resource.ObservedComposed,
 ) (map[string]client.Object, error) {
-	g, err := newPgDatabaseGenerator(pgDatabase, required)
-	if err != nil {
-		return nil, err
+	pgDatabase := DatabaseV1alpha1(database)
+	var parent pgParent
+	if database.Spec.ClusterRef.IsInstance() {
+		parent = instanceParent(v1alpha1.PostgreSQLInstance{}, database.Spec.ClusterRef.Name)
+	} else {
+		var err error
+		parent, err = clusterParent(database.Spec.ClusterRef, database.Namespace, "database", database.Name, required)
+		if err != nil {
+			return nil, err
+		}
+		if err := keepCluster(observed, "postgresql-database", parent); err != nil {
+			return nil, err
+		}
 	}
-	return g.generate()
-}
 
-func newPgDatabaseGenerator(
-	pgDatabase v1alpha1.PostgreSQLDatabase,
-	required map[string][]resource.Required,
-) (*pgDatabaseGenerator, error) {
 	var ownerRole postgresv1alpha1.Role
 	if err := base.ExtractRequiredResource(required, "OwnerRole", &ownerRole); err != nil {
 		return nil, err
@@ -47,13 +55,13 @@ func newPgDatabaseGenerator(
 	if pgDatabase.Spec.Name != "" {
 		dbDisplayName = pgDatabase.Spec.Name
 	}
-
-	return &pgDatabaseGenerator{
-		pgDatabase:         pgDatabase,
-		ownerRole:          ownerRole,
-		providerConfigName: pgDatabase.Spec.InstanceRef.Name + "-providerconfig",
-		dbDisplayName:      dbDisplayName,
-	}, nil
+	g := &pgDatabaseGenerator{
+		pgDatabase:    pgDatabase,
+		ownerRole:     ownerRole,
+		parent:        parent,
+		dbDisplayName: dbDisplayName,
+	}
+	return g.generate()
 }
 
 func (g *pgDatabaseGenerator) generate() (map[string]client.Object, error) {
@@ -63,12 +71,24 @@ func (g *pgDatabaseGenerator) generate() (map[string]client.Object, error) {
 		return desired, fmt.Errorf("temporarily waiting for Owner Role %s to become ready", g.ownerRole.Name)
 	}
 
+	maps.Copy(desired, g.parent.objects)
 	maps.Copy(desired, g.buildGrant())
 	maps.Copy(desired, g.buildDatabase())
 	maps.Copy(desired, g.buildExtensions())
 	maps.Copy(desired, g.buildGrantUsage())
 	maps.Copy(desired, g.buildOwnerProtection())
-	maps.Copy(desired, g.buildInstanceProtection())
+	desired["instance-protection"] = g.parent.protection(g.pgDatabase.Namespace,
+		"database-"+g.pgDatabase.Name+"-instance-protection", "Database", g.pgDatabase.Name)
+	// The Grant outlives the Database, which uses it (grant-usage). The extensions are not ordered
+	// against either, so each keeps the connection too.
+	maps.Copy(desired, g.parent.connectionProtection(g.pgDatabase.Namespace, "", "database-"+g.pgDatabase.Name,
+		"Grant", g.pgDatabase.Name+"-grant-owner-to-dbadmin"))
+	for i, extensionName := range g.pgDatabase.Spec.Extensions {
+		convertedName := strings.ReplaceAll(extensionName, "_", "-")
+		maps.Copy(desired, g.parent.connectionProtection(g.pgDatabase.Namespace,
+			fmt.Sprintf("extension-%s-%d-", convertedName, i), "database-"+g.pgDatabase.Name+"-"+convertedName,
+			"Extension", g.pgDatabase.Name+"-"+convertedName))
+	}
 	return desired, nil
 }
 
@@ -83,7 +103,7 @@ func isRoleReady(role postgresv1alpha1.Role) bool {
 
 func (g *pgDatabaseGenerator) buildGrant() map[string]client.Object {
 	grantName := g.pgDatabase.Name + "-grant-owner-to-dbadmin"
-	dbAdmin := "dbadmin"
+	dbAdmin := g.parent.adminUser
 	owner := g.pgDatabase.Spec.Owner
 	grant := &postgresv1alpha1.Grant{
 		TypeMeta: metav1.TypeMeta{
@@ -96,10 +116,7 @@ func (g *pgDatabaseGenerator) buildGrant() map[string]client.Object {
 		},
 		Spec: postgresv1alpha1.GrantSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{
-					Kind: "ProviderConfig",
-					Name: g.providerConfigName,
-				},
+				ProviderConfigReference: new(g.parent.providerConfig),
 			},
 			ForProvider: postgresv1alpha1.GrantParameters{
 				Role:     &dbAdmin,
@@ -136,13 +153,11 @@ func (g *pgDatabaseGenerator) buildDatabase() map[string]client.Object {
 			Annotations: map[string]string{
 				"crossplane.io/external-name": g.dbDisplayName,
 			},
+			Labels: g.parent.labels,
 		},
 		Spec: postgresv1alpha1.DatabaseSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{
-					Kind: "ProviderConfig",
-					Name: g.providerConfigName,
-				},
+				ProviderConfigReference: new(g.parent.providerConfig),
 			},
 			ForProvider: postgresv1alpha1.DatabaseParameters{
 				Owner:     &owner,
@@ -174,10 +189,7 @@ func (g *pgDatabaseGenerator) buildExtensions() map[string]client.Object {
 			},
 			Spec: postgresv1alpha1.ExtensionSpec{
 				ManagedResourceSpec: xpv2.ManagedResourceSpec{
-					ProviderConfigReference: &xpvcommon.ProviderConfigReference{
-						Kind: "ProviderConfig",
-						Name: g.providerConfigName,
-					},
+					ProviderConfigReference: new(g.parent.providerConfig),
 				},
 				ForProvider: postgresv1alpha1.ExtensionParameters{
 					Extension: extensionName,
@@ -236,7 +248,7 @@ func (g *pgDatabaseGenerator) buildOwnerProtection() map[string]client.Object {
 			ReplayDeletion: &replayDeletion,
 			Of: xpv1beta1.Resource{
 				Kind:        "PostgreSQLUser",
-				APIVersion:  "database.entigo.com/v1alpha1",
+				APIVersion:  g.ownerAPIVersion(),
 				ResourceRef: &xpv1beta1.ResourceRef{Name: g.ownerRole.Name},
 			},
 			By: &xpv1beta1.Resource{
@@ -249,27 +261,12 @@ func (g *pgDatabaseGenerator) buildOwnerProtection() map[string]client.Object {
 	return map[string]client.Object{"owner-protection": usage}
 }
 
-func (g *pgDatabaseGenerator) buildInstanceProtection() map[string]client.Object {
-	replayDeletion := true
-	usage := &xpv1beta1.Usage{
-		TypeMeta: metav1.TypeMeta{Kind: "Usage", APIVersion: crossplaneProtectionApiVersion},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "database-" + g.pgDatabase.Name + "-instance-protection",
-			Namespace: g.pgDatabase.Namespace,
-		},
-		Spec: xpv1beta1.UsageSpec{
-			ReplayDeletion: &replayDeletion,
-			Of: xpv1beta1.Resource{
-				Kind:        "PostgreSQLInstance",
-				APIVersion:  "database.entigo.com/v1alpha1",
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.pgDatabase.Spec.InstanceRef.Name},
-			},
-			By: &xpv1beta1.Resource{
-				Kind:        "Database",
-				APIVersion:  pgSqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.pgDatabase.Name},
-			},
-		},
+// ownerAPIVersion names the owner's PostgreSQLUser in v1alpha2 on a cluster. Crossplane writes its
+// in-use label through the version a Usage names, and a database on today's instance keeps today's
+// Usage.
+func (g *pgDatabaseGenerator) ownerAPIVersion() string {
+	if g.parent.labels[ClusterLabel] != "" {
+		return clusterAPIVersion
 	}
-	return map[string]client.Object{"instance-protection": usage}
+	return "database.entigo.com/v1alpha1"
 }

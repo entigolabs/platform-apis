@@ -1,0 +1,195 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: postgresqldatabases.database.entigo.com
+spec:
+  defaultCompositeDeletePolicy: Foreground
+  scope: Namespaced
+  group: database.entigo.com
+  names:
+    kind: PostgreSQLDatabase
+    plural: postgresqldatabases
+  # v1alpha2 is stored and composed; v1alpha1 objects are converted by the platform-apis conversion
+  # webhook. A Kyverno policy in the platform-apis chart writes the webhook's Service namespace and
+  # CA here on every write, since Crossplane rewrites this XRD from its package.
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions:
+      - v1
+      clientConfig:
+        service:
+          name: platform-apis-conversion
+          namespace: platform-apis
+          path: /convert
+          port: 443
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: false
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: Alternative, i.e. non kubernetes compliant name
+                owner:
+                  description: Owner role name (PostgreSQL conventional name)
+                  type: string
+                encoding:
+                  description: Character set encoding to use in the new database. Specify a string constant (e.g., 'SQL_ASCII'), or an integer encoding number, or DEFAULT to use the default encoding (namely, the encoding of the template database).
+                  type: string
+                lcCType:
+                  description: Character classification (LC_CTYPE) to use in the new database. This affects the categorization of characters, e.g. lower, upper and digit. The default is to use the character classification of the template database.
+                  type: string
+                lcCollate:
+                  description: Collation order (LC_COLLATE) to use in the new database. This affects the sort order applied to strings, e.g. in queries with ORDER BY, as well as the order used in indexes on text columns. The default is to use the collation order of the template database.
+                  type: string
+                dbTemplate:
+                  description: The name of the template from which to create the new database
+                  type: string
+                instanceRef:
+                  type: object
+                  properties:
+                    name:
+                      description: Name of the database instance the db should be created in
+                      type: string
+                  required:
+                    - name
+                extensions:
+                  description: List of PostgreSQL extensions to enable.
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - postgis
+                      - postgis_topology
+                      - fuzzystrmatch
+                      - postgis_tiger_geocoder
+                      - uuid-ossp
+                      - btree_gist
+                      - vector
+                extensionConfig:
+                  description: Per-extension configuration. Key is the extension name, value is a configuration object.
+                  type: object
+                  additionalProperties:
+                    type: object
+                    properties:
+                      schema:
+                        description: Schema in which to create the extension objects
+                        type: string
+                deletionProtection:
+                  default: true
+                  type: boolean
+                  description: Prevents accidental deletion of PostgreSQLDatabase resource
+              required:
+                - owner
+                - instanceRef
+    - name: v1alpha2
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: |-
+                    The database's name in the engine, which may hold what a Kubernetes name cannot.
+                    Unset, metadata.name. Set at creation only.
+                clusterRef:
+                  type: object
+                  description: |-
+                    The PostgreSQLCluster this object lives in.
+                  properties:
+                    name:
+                      type: string
+                      description: |-
+                        The PostgreSQLCluster.
+                    namespace:
+                      type: string
+                      description: |-
+                        The PostgreSQLCluster's namespace, which must be in this object's Zone
+                        (principle 11). Unset, this object's namespace.
+                    kind:
+                      type: string
+                      description: |-
+                        Set to PostgreSQLInstance while the parent is still today's PostgreSQLInstance,
+                        so this object keeps today's behaviour; unset, a PostgreSQLCluster. It can be
+                        removed once, when the parent moves to a PostgreSQLCluster.
+                      enum:
+                      - PostgreSQLInstance
+                  required:
+                  - name
+                  x-kubernetes-validations:
+                  - rule: self == oldSelf || (has(oldSelf.kind) && !has(self.kind))
+                    message: clusterRef is immutable, except that kind can be removed once
+                owner:
+                  type: string
+                  description: |-
+                    The owning role's name in PostgreSQL.
+                encoding:
+                  type: string
+                  description: |-
+                    The character set encoding, such as UTF8.
+                lcCType:
+                  type: string
+                  description: |-
+                    The character classification (LC_CTYPE).
+                lcCollate:
+                  type: string
+                  description: |-
+                    The collation order (LC_COLLATE).
+                dbTemplate:
+                  type: string
+                  description: |-
+                    The template database to create it from.
+                extensions:
+                  type: array
+                  description: |-
+                    PostgreSQL extensions to create in the database.
+                  items:
+                    type: string
+                    enum:
+                    - postgis
+                    - postgis_topology
+                    - fuzzystrmatch
+                    - postgis_tiger_geocoder
+                    - uuid-ossp
+                    - btree_gist
+                    - vector
+                extensionConfig:
+                  type: object
+                  description: |-
+                    Per-extension settings, by extension name.
+                  additionalProperties:
+                    type: object
+                    properties:
+                      schema:
+                        type: string
+                        description: |-
+                          The schema to create the extension's objects in.
+                deletionProtection:
+                  type: boolean
+                  description: |-
+                    Deleting the object is denied while true.
+                    Default: fixed, true.
+              x-kubernetes-validations:
+              - rule: |-
+                  (has(self.name) ? self.name : '') == (has(oldSelf.name) ? oldSelf.name : '')
+                message: name is immutable
+              required:
+              - clusterRef
+              - owner
+            status:
+              type: object
+              properties: {}
+          required:
+          - spec
