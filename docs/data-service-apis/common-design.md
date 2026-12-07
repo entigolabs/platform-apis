@@ -47,6 +47,12 @@ webhook translates between the two, so a manifest written for today's API still 
 only one version has is kept in an annotation on the other version's form and restored from it on
 the way back, so an object written through either version loses none of its fields.
 
+The move to `v1alpha2` is one-way. Once Kubernetes has stored a kind as `v1alpha2`, it refuses to
+drop that version from the CRD, so an older chart, which serves only `v1alpha1`, cannot take the
+kind back: the CRD keeps calling a conversion webhook the older chart no longer runs, and every
+request for the kind fails until the CRD is reset by hand. A deployment rolls back across this
+release only with that reset.
+
 An object of a kind that keeps its name keeps today's behaviour until its parent moves. Its parent
 reference names today's kind in `kind`, such as `kind: PostgreSQLInstance`, which the conversion
 writes from today's reference, and the object keeps today's Secret name, keys and defaults. Once the

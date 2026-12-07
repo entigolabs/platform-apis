@@ -5,7 +5,7 @@ default, a rule, a mapping, a platform decision or a cloud limit. Changes to wor
 not revisions. A change to the design adds its line to the open revision, or opens the next one once
 the last is agreed.
 
-#### 3 in progress
+#### 3 2026-12-07
 
 The common spec keeps only settings every backend runs the same way, an object can run without a
 class and join one later, and PostgreSQL gains CloudNativePG, which runs in the cluster, so a first
@@ -35,6 +35,7 @@ implementation can start small without locking teams into settings only some bac
 | Tag keys named<br>Added, Common                                              | The workspace and Zone tags are `entigo:workspace` and `entigo:zone` on AWS and OCI.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | No password while observing<br>Added, Common                                 | An observed object's connection secret holds no `password`. At takeover the platform sets a new one where its backend can; elsewhere the object's owner writes the current password into the secret once, and the platform keeps it.                                                                                                                                                                                                                                                                     |
 | Password kept at takeover on OCI<br>Added, PostgreSQL                        | A DB system taken over keeps its admin password, which the cluster's owner writes into the connection secret: the provider cannot set the password of a DB system it did not create.                                                                                                                                                                                                                                                                                                                     |
+| Upgrade to `v1alpha2` one-way<br>Added, Common                               | Once a kind is stored as `v1alpha2`, an older chart cannot take it back, and every request for the kind fails until its CRD is reset by hand (Versions).                                                                                                                                                                                                                                                                                                                                                 |
 
 #### 2 2026-11-23
 
