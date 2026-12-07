@@ -1,0 +1,8 @@
+apiVersion: database.entigo.com/v1alpha2
+kind: PostgreSQLUser
+metadata:
+  name: user-example
+spec:
+  clusterRef:
+    name: postgresql-example
+    kind: PostgreSQLInstance

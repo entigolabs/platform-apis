@@ -7,7 +7,6 @@ import (
 	"time"
 
 	postgresv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/postgresql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
 	xpv1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
 	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
 	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
@@ -15,66 +14,109 @@ import (
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
+	"github.com/entigolabs/platform-apis/apis/v1alpha2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type pgUserGenerator struct {
-	pgUser             v1alpha1.PostgreSQLUser
-	pgInstance         v1alpha1.PostgreSQLInstance
-	observed           map[resource.Name]resource.ObservedComposed
-	providerConfigName string
-	roleDisplayName    string
+	pgUser          v1alpha1.PostgreSQLUser
+	parent          pgParent
+	observed        map[resource.Name]resource.ObservedComposed
+	roleDisplayName string
+	secretName      string
 }
 
+// GeneratePgUserObjects composes a user's role and grants. A user whose parent is today's
+// PostgreSQLInstance keeps today's behaviour; one on a PostgreSQLCluster also composes its own
+// ProviderConfig.
 func GeneratePgUserObjects(
-	pgUser v1alpha1.PostgreSQLUser,
+	user v1alpha2.PostgreSQLUser,
 	required map[string][]resource.Required,
 	observed map[resource.Name]resource.ObservedComposed,
 ) (map[string]client.Object, error) {
-	g, err := newPgUserGenerator(pgUser, required, observed)
-	if err != nil {
-		return nil, err
-	}
-	return g.generate()
-}
-
-func newPgUserGenerator(
-	pgUser v1alpha1.PostgreSQLUser,
-	required map[string][]resource.Required,
-	observed map[resource.Name]resource.ObservedComposed,
-) (*pgUserGenerator, error) {
-	var pgInstance v1alpha1.PostgreSQLInstance
-	if err := base.ExtractRequiredResource(required, "PostgreSQLInstance", &pgInstance); err != nil {
-		return nil, err
+	pgUser := UserV1alpha1(user)
+	var parent pgParent
+	if user.Spec.ClusterRef.IsInstance() {
+		var pgInstance v1alpha1.PostgreSQLInstance
+		if err := base.ExtractRequiredResource(required, "PostgreSQLInstance", &pgInstance); err != nil {
+			return nil, err
+		}
+		if !isPgInstanceReady(pgInstance) {
+			return map[string]client.Object{}, fmt.Errorf("temporarily waiting for PostgreSQLInstance %s to become ready", pgInstance.Name)
+		}
+		parent = instanceParent(pgInstance, user.Spec.ClusterRef.Name)
+	} else {
+		var err error
+		parent, err = clusterParent(user.Spec.ClusterRef, user.Namespace, "user", user.Name, required)
+		if err != nil {
+			return nil, err
+		}
+		if err := keepCluster(observed, "role", parent); err != nil {
+			return nil, err
+		}
 	}
 
 	roleDisplayName := pgUser.Name
 	if pgUser.Spec.Name != "" {
 		roleDisplayName = pgUser.Spec.Name
 	}
+	g := &pgUserGenerator{
+		pgUser:          pgUser,
+		parent:          parent,
+		observed:        observed,
+		roleDisplayName: roleDisplayName,
+		secretName:      UserSecretName(user),
+	}
+	if !user.Spec.ClusterRef.IsInstance() {
+		if err := g.checkSecret(required); err != nil {
+			return nil, err
+		}
+	}
+	return g.generate()
+}
 
-	return &pgUserGenerator{
-		pgUser:             pgUser,
-		pgInstance:         pgInstance,
-		observed:           observed,
-		providerConfigName: pgUser.Spec.InstanceRef.Name + "-providerconfig",
-		roleDisplayName:    roleDisplayName,
-	}, nil
+// UserSecretName is the user's connection Secret: secretName, or <parent>-<user>.
+func UserSecretName(user v1alpha2.PostgreSQLUser) string {
+	if user.Spec.SecretName != "" {
+		return user.Spec.SecretName
+	}
+	return base.GenerateEligibleKubernetesFullName(user.Spec.ClusterRef.Name + "-" + user.Name)
+}
+
+// checkSecret refuses a connection Secret that exists and belongs to another object; provider-sql
+// would otherwise fail to write it, with the error only on its Role.
+func (g *pgUserGenerator) checkSecret(required map[string][]resource.Required) error {
+	var roleUID types.UID
+	if o, ok := g.observed["role"]; ok {
+		roleUID = o.Resource.GetUID()
+	}
+	for _, r := range required[KeyUserSecret] {
+		if r.Resource == nil {
+			continue
+		}
+		for _, o := range r.Resource.GetOwnerReferences() {
+			if o.Controller != nil && *o.Controller && roleUID != "" && o.UID == roleUID {
+				return nil
+			}
+		}
+		return base.NotAccepted(fmt.Errorf("the Secret %s already exists and does not belong to this user: set another secretName", r.Resource.GetName()))
+	}
+	return nil
 }
 
 func (g *pgUserGenerator) generate() (map[string]client.Object, error) {
 	desired := make(map[string]client.Object)
-	instanceReady := isPgInstanceReady(g.pgInstance)
-	if !instanceReady {
-		return desired, fmt.Errorf("temporarily waiting for PostgreSQLInstance %s to become ready", g.pgInstance.Name)
-	}
-
+	maps.Copy(desired, g.parent.objects)
 	maps.Copy(desired, g.buildRole())
 	maps.Copy(desired, g.buildGrants())
 	maps.Copy(desired, g.buildGrantUsages())
-	maps.Copy(desired, g.buildInstanceProtection())
+	desired["instance-protection"] = g.parent.protection(g.pgUser.Namespace,
+		"user-"+g.pgUser.Name+"-instance-protection", "Role", g.pgUser.Name)
+	// The Role outlives the user's grants, which use it.
+	maps.Copy(desired, g.parent.connectionProtection(g.pgUser.Namespace, "", "user-"+g.pgUser.Name, "Role", g.pgUser.Name))
 	return desired, nil
 }
 
@@ -89,7 +131,8 @@ func isPgInstanceReady(pgInstance v1alpha1.PostgreSQLInstance) bool {
 }
 
 func (g *pgUserGenerator) buildRole() map[string]client.Object {
-	connSecretName := base.GenerateEligibleKubernetesFullName(g.pgUser.Spec.InstanceRef.Name + "-" + g.pgUser.Name)
+	labels := map[string]string{"database.entigo.com/role-name": g.roleDisplayName}
+	maps.Copy(labels, g.parent.labels)
 	role := &postgresv1alpha1.Role{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "Role",
@@ -101,17 +144,12 @@ func (g *pgUserGenerator) buildRole() map[string]client.Object {
 			Annotations: map[string]string{
 				"crossplane.io/external-name": g.roleDisplayName,
 			},
-			Labels: map[string]string{
-				"database.entigo.com/role-name": g.roleDisplayName,
-			},
+			Labels: labels,
 		},
 		Spec: postgresv1alpha1.RoleSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				WriteConnectionSecretToReference: &xpv1.LocalSecretReference{Name: connSecretName},
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{
-					Kind: "ProviderConfig",
-					Name: g.providerConfigName,
-				},
+				WriteConnectionSecretToReference: &xpv1.LocalSecretReference{Name: g.secretName},
+				ProviderConfigReference:          new(g.parent.providerConfig),
 			},
 			ForProvider: postgresv1alpha1.RoleParameters{
 				// Set every field lateInit() checks, so provider-sql does not
@@ -145,7 +183,7 @@ func (g *pgUserGenerator) passwordRotationTrigger() *metav1.Time {
 		return trigger
 	}
 
-	if g.pgInstance.Spec.SnapshotIdentifier == "" {
+	if !g.parent.restored {
 		return nil
 	}
 
@@ -188,10 +226,7 @@ func (g *pgUserGenerator) buildGrants() map[string]client.Object {
 			},
 			Spec: postgresv1alpha1.GrantSpec{
 				ManagedResourceSpec: xpv2.ManagedResourceSpec{
-					ProviderConfigReference: &xpvcommon.ProviderConfigReference{
-						Kind: "ProviderConfig",
-						Name: g.providerConfigName,
-					},
+					ProviderConfigReference: new(g.parent.providerConfig),
 				},
 				ForProvider: postgresv1alpha1.GrantParameters{
 					Role:     &g.roleDisplayName,
@@ -244,38 +279,4 @@ func (g *pgUserGenerator) buildGrantUsages() map[string]client.Object {
 		usages[usageName] = usage
 	}
 	return usages
-}
-
-func (g *pgUserGenerator) buildInstanceProtection() map[string]client.Object {
-	instanceUsages := make(map[string]client.Object)
-
-	usage := &xpv1beta1.Usage{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Usage",
-			APIVersion: crossplaneProtectionApiVersion,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "user-" + g.pgUser.Name + "-instance-protection",
-			Namespace: g.pgUser.Namespace,
-		},
-		Spec: xpv1beta1.UsageSpec{
-			ReplayDeletion: new(true),
-			Of: xpv1beta1.Resource{
-				Kind:       "PostgreSQLInstance",
-				APIVersion: "database.entigo.com/v1alpha1",
-				ResourceRef: &xpv1beta1.ResourceRef{
-					Name: g.pgUser.Spec.InstanceRef.Name,
-				},
-			},
-			By: &xpv1beta1.Resource{
-				Kind:       "Role",
-				APIVersion: pgSqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{
-					Name: g.pgUser.Name,
-				},
-			},
-		},
-	}
-	instanceUsages["instance-protection"] = usage
-	return instanceUsages
 }

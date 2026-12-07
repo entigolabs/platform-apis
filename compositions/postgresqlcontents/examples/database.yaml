@@ -1,4 +1,4 @@
-apiVersion: database.entigo.com/v1alpha1
+apiVersion: database.entigo.com/v1alpha2
 kind: PostgreSQLDatabase
 metadata:
   name: database-example
@@ -8,8 +8,9 @@ spec:
   lcCType: "et_EE.UTF-8"
   lcCollate: "et_EE.UTF-8"
   dbTemplate: template0
-  instanceRef:
+  clusterRef:
     name: postgresql-example
+    kind: PostgreSQLInstance
   extensions:
     - postgis
   extensionConfig:

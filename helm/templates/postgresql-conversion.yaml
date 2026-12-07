@@ -1,0 +1,229 @@
+{{- if or .Values.postgresql.install .Values.postgresqlcluster.install }}
+{{- /*
+The conversion webhook of PostgreSQLUser and PostgreSQLDatabase, which serve today's v1alpha1 and
+store the design's v1alpha2. It runs the database function's image with --conversion. It keeps its
+CA and serving certificate in the Secret platform-apis-conversion-tls, publishes the CA in the
+ConfigMap platform-apis-conversion-ca, and writes it into both XRDs; Crossplane rewrites the XRDs
+from their package, so the Kyverno policy below writes the CA again on every XRD write.
+*/}}
+{{- $name := "platform-apis-conversion" }}
+{{- $xrds := list "postgresqlusers.database.entigo.com" "postgresqldatabases.database.entigo.com" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+rules:
+# create cannot be limited to a name.
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["{{ $name }}-tls"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: ["{{ $name }}-ca"]
+  verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+rules:
+- apiGroups: ["apiextensions.crossplane.io"]
+  resources: ["compositeresourcedefinitions"]
+  resourceNames: {{ toJson $xrds }}
+  verbs: ["get", "patch"]
+# Compositions of the same names, which the webhook replaces once when they still compose v1alpha1.
+- apiGroups: ["apiextensions.crossplane.io"]
+  resources: ["compositions"]
+  resourceNames: {{ toJson $xrds }}
+  verbs: ["get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  # Every read of a v1alpha1 object, and every write through v1alpha1, calls the webhook.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: tools
+                operator: In
+                values:
+                - "true"
+            weight: 90
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: {{ $name }}
+      tolerations:
+      - effect: NoSchedule
+        key: tools
+        operator: Equal
+        value: "true"
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: conversion
+        image: {{ .Values.database.function.image }}:{{ .Values.database.function.tag }}
+        args: ["--conversion"]
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        ports:
+        - name: https
+          containerPort: 9443
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: https
+            scheme: HTTPS
+        resources:
+          requests:
+            cpu: 5m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+  - name: https
+    port: 443
+    targetPort: https
+---
+# Kyverno reads the CA from the ConfigMap, never the Secret with the serving key.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-kyverno
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: ["{{ $name }}-ca"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-kyverno
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-kyverno
+subjects:
+- kind: ServiceAccount
+  name: kyverno-admission-controller
+  namespace: {{ .Values.zone.kyvernoNamespace }}
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: {{ $name }}-ca
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # Without the ConfigMap, the XRD is written without the CA, and the webhook writes it once it
+  # starts.
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apiextensions.crossplane.io"]
+      apiVersions: ["v1", "v2"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["compositeresourcedefinitions"]
+  matchConditions:
+  - name: converted-xrd
+    expression: object.metadata.name in {{ toJson $xrds }}
+  variables:
+  - name: caBundle
+    expression: >-
+      resource.Get("v1", "configmaps", "{{ .Release.Namespace }}", "{{ $name }}-ca").data["caBundle"]
+  # The package's XRD holds the clientConfig these paths write into.
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        [
+          JSONPatch{op: "add", path: "/spec/conversion/webhook/clientConfig/caBundle", value: variables.caBundle},
+          JSONPatch{op: "add", path: "/spec/conversion/webhook/clientConfig/service/namespace", value: "{{ .Release.Namespace }}"}
+        ]
+{{- end }}

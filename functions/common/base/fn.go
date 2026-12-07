@@ -21,6 +21,14 @@ import (
 )
 
 // Function composes entigo resources.
+// currentWorkspace is the workspace the function runs in, for the services that check a cloud
+// resource's workspace tag.
+var currentWorkspace string
+
+// Workspace returns the Entigo Platform workspace the function runs in, or "" when the deployment
+// sets none.
+func Workspace() string { return currentWorkspace }
+
 type Function struct {
 	fnv1.UnimplementedFunctionRunnerServiceServer
 
@@ -30,6 +38,7 @@ type Function struct {
 }
 
 func NewFunction(log logging.Logger, groupService GroupService, workspace string) *Function {
+	currentWorkspace = workspace
 	return &Function{
 		log:          log,
 		groupService: groupService,
@@ -87,18 +96,47 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 
 	err = f.addDesiredComposedResources(rsp, compositeResource, requiredResources, observed, desired)
 	if err != nil {
+		reportRefusal(rsp, err)
 		response.Fatal(rsp, errors.Wrapf(err, "cannot add desired composed resources to %T", rsp))
 		return rsp, nil
 	}
 
-	err = f.addStatus(rsp, compositeResource, observed)
+	err = f.addStatus(rsp, compositeResource, requiredResources, observed)
 	if err != nil {
 		response.Fatal(rsp, errors.Wrapf(err, "cannot add status to composite resource in %T", rsp))
 		return rsp, nil
 	}
 
+	f.reportConditions(rsp, compositeResource, observed)
+
 	f.log.Debug("Successfully composed resources", "kind", compositeResource.Resource.GetKind(), "count", len(desired))
 	return rsp, nil
+}
+
+// reportRefusal shows a refusal by the cloud or the backend as CloudAccepted: False. Crossplane
+// applies a fatal result's conditions too.
+func reportRefusal(rsp *fnv1.RunFunctionResponse, err error) {
+	var refused *NotAcceptedError
+	if errors.As(err, &refused) {
+		response.ConditionFalse(rsp, CloudAcceptedCondition, "Refused").WithMessage(refused.Error()).TargetComposite()
+	}
+}
+
+// reportConditions adds the conditions the GroupService reports. Crossplane keeps a condition a
+// function stops returning, so a service reports each of its conditions every time.
+func (f *Function) reportConditions(rsp *fnv1.RunFunctionResponse, compositeResource *resource.Composite, observed map[resource.Name]resource.ObservedComposed) {
+	provider, ok := f.groupService.(ConditionProvider)
+	if !ok {
+		return
+	}
+	for _, c := range provider.GetConditions(compositeResource.Resource, observed) {
+		if c.Status {
+			response.ConditionTrue(rsp, c.Type, c.Reason).WithMessage(c.Message).TargetComposite()
+			continue
+		}
+		response.ConditionFalse(rsp, c.Type, c.Reason).WithMessage(c.Message).TargetComposite()
+		response.Warning(rsp, errors.New(c.Message))
+	}
 }
 
 func getObservedCompositeResource(req *fnv1.RunFunctionRequest) (*resource.Composite, error) {
@@ -361,10 +399,17 @@ func (f *Function) getReadyStatus(observed *composed.Unstructured) resource.Read
 	return GetCrossplaneReadyStatus(observed)
 }
 
-func (f *Function) addStatus(rsp *fnv1.RunFunctionResponse, compositeResource *resource.Composite, observed map[resource.Name]resource.ObservedComposed) error {
+func (f *Function) addStatus(rsp *fnv1.RunFunctionResponse, compositeResource *resource.Composite, required map[string][]resource.Required, observed map[resource.Name]resource.ObservedComposed) error {
 	extraStatus, err := f.getCompositeResourceStatus(observed)
 	if err != nil {
 		return fmt.Errorf("cannot get composite resource status: %w", err)
+	}
+	if provider, ok := f.groupService.(CompositeStatusProvider); ok {
+		compositeStatus, err := provider.GetCompositeStatus(compositeResource.Resource, required)
+		if err != nil {
+			return fmt.Errorf("cannot get status from composite resource: %w", err)
+		}
+		maps.Copy(extraStatus, compositeStatus)
 	}
 
 	if len(extraStatus) == 0 {
@@ -374,7 +419,15 @@ func (f *Function) addStatus(rsp *fnv1.RunFunctionResponse, compositeResource *r
 	if err != nil || !found {
 		return err
 	}
-	maps.Copy(status, extraStatus)
+	// The composite's status starts from what it holds, so a field that no longer applies is removed
+	// by giving it a nil value.
+	for k, v := range extraStatus {
+		if v == nil {
+			delete(status, k)
+			continue
+		}
+		status[k] = v
+	}
 	err = unstructured.SetNestedField(compositeResource.Resource.Object, status, "status")
 	if err != nil {
 		return fmt.Errorf("cannot set status in composite resource: %w", err)

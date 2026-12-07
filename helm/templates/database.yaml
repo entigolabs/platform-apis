@@ -1,9 +1,19 @@
-{{- if .Values.postgresql.install }}
+{{- if or .Values.postgresql.install .Values.postgresqlcluster.install }}
 apiVersion: apiextensions.crossplane.io/v1beta1
 kind: EnvironmentConfig
 metadata:
   name: platform-apis-database
 data:
+{{- if .Values.postgresqlcluster.install }}
+  postgresqlBackends: {{- toYaml .Values.postgresqlcluster.backends | nindent 4 }}
+{{- if has "PostgreSQLOCIConfig.oci.database.entigo.com" .Values.postgresqlcluster.backends }}
+{{- $oci := deepCopy .Values.database.environmentConfig.oci }}
+{{- /* infralib passes a list output as one string with every element quoted; the CIDR helper unquotes and splits it */}}
+{{- $_ := set $oci "availabilityDomains" (include "platform-apis.normalizeCidrs" ($oci.availabilityDomains | default list) | fromJsonArray) }}
+  oci: {{- toYaml $oci | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if .Values.postgresql.install }}
   awsProvider: {{ .Values.database.environmentConfig.awsProvider }}
 {{- if .Values.global.kms.dataKeyArn }}
   dataKMSKey: {{ .Values.database.environmentConfig.dataKMSKey }}
@@ -23,6 +33,7 @@ data:
   {{- else }}
   tags: {}
   {{- end }}
+{{- end }}
 ---
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
@@ -91,33 +102,8 @@ spec:
   package: {{ .Values.database.function.image }}:{{ .Values.database.function.tag }}
   runtimeConfigRef:
     name: platform-apis-database-fn
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: platform-apis-database
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["database.entigo.com"]
-        apiVersions: ["v1alpha1"]
-        operations: ["DELETE"]
-        resources: ["postgresqldatabases"]
-  validations:
-    - expression: "!has(oldObject.spec.deletionProtection) || oldObject.spec.deletionProtection != true"
-      message: "PostgreSQLDatabase is protected from deletion. Set spec.deletionProtection to false before deleting."
-      reason: Forbidden
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: platform-apis-database
-spec:
-  policyName: platform-apis-database
-  validationActions: [Deny]
-  matchResources:
-    namespaceSelector: {}
+{{- end }}
+{{- if .Values.postgresql.install }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

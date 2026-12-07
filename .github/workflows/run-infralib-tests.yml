@@ -71,7 +71,7 @@ jobs:
           for e in ${ENVIRONMENTS//,/ }; do
               args+=(--env "$e")
           done
-          ./test.sh "${args[@]}" --timeout 60m "${INFRALIB_MODULE_PATH}"
+          ./test.sh "${args[@]}" --timeout 120m "${INFRALIB_MODULE_PATH}"
 
       - name: Logs
         if: always()

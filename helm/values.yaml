@@ -46,12 +46,43 @@ database:
     backupRetentionPeriod: 14
     # Cloud tags added to every database resource.
     tags: {}
+    # OCI settings of the PostgreSQLCluster backend: the cluster-wide provider config, and the names
+    # of the infralib observers (crossplane-oracle module) the DB system's compartment and network
+    # come from. The DB system admits PostgreSQL from the client security groups.
+    # availabilityDomains lists the region's availability domains, as a list or a comma-separated
+    # string (infralib's oke output). With fewer than three, storage stays in the first one.
+    oci:
+      providerConfig: crossplane-oracle
+      cluster: oke
+      vcn: vcn
+      databaseSubnetType: database
+      clientSecurityGroups:
+      - node
+      - pod
+      availabilityDomains: []
 
 postgresql:
   install: true
   package:
     image: ghcr.io/entigolabs/platform-apis-postgresql
     tag: v0.0.0
+
+# PostgreSQLUser and PostgreSQLDatabase, installed with postgresql or postgresqlcluster.
+postgresqlcontents:
+  package:
+    image: ghcr.io/entigolabs/platform-apis-postgresqlcontents
+    tag: v0.0.0
+
+# PostgreSQLCluster, the Portable Data Service API for PostgreSQL. Needs Kubernetes 1.36 or later.
+postgresqlcluster:
+  install: false
+  package:
+    image: ghcr.io/entigolabs/platform-apis-postgresqlcluster
+    tag: v0.0.0
+  # The PostgreSQL backends this deployment installs, each as <Kind>.<group> of its provider
+  # configuration kind; one in the first iteration.
+  backends: []
+  # - PostgreSQLOCIConfig.oci.database.entigo.com
 
 mariadb:
   install: false

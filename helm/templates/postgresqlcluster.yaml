@@ -1,0 +1,192 @@
+{{- if .Values.postgresqlcluster.install }}
+{{- if semverCompare "<1.36.0-0" .Capabilities.KubeVersion.Version }}
+{{- fail "postgresqlcluster needs Kubernetes 1.36 or later" }}
+{{- end }}
+{{- if ne (len .Values.postgresqlcluster.backends) 1 }}
+{{- fail "postgresqlcluster.backends names exactly one PostgreSQL backend in the first iteration" }}
+{{- end }}
+apiVersion: pkg.crossplane.io/v1
+kind: Configuration
+metadata:
+  name: platform-apis-postgresqlcluster
+spec:
+  package: {{ .Values.postgresqlcluster.package.image }}:{{ .Values.postgresqlcluster.package.tag }}
+  skipDependencyResolution: true
+{{- if has "PostgreSQLOCIConfig.oci.database.entigo.com" .Values.postgresqlcluster.backends }}
+---
+{{ .Files.Get "files/crds/postgresqlociconfig.yaml" }}
+---
+# Crossplane reads the PostgreSQLOCIConfig an entry names by ref.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+  name: platform-apis-postgresqlcluster-oci
+rules:
+- apiGroups: ["oci.database.entigo.com"]
+  resources: ["postgresqlociconfigs"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: platform-apis-postgresqlcluster-oci
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  activate:
+  - psqldbsystems.psql.oci.m.upbound.io
+  - networksecuritygroups.networking.oci.m.upbound.io
+  - networksecuritygroupsecurityrules.networking.oci.m.upbound.io
+{{- end }}
+---
+# Fields outside the first iteration are refused, each with its name, until they are implemented.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: platform-apis-postgresqlcluster-fields
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["database.entigo.com"]
+      apiVersions: ["v1alpha2"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["postgresqlclusters"]
+  validations:
+  - expression: "!has(object.spec.className)"
+    message: "className is not available yet: PostgreSQLCluster runs without a class"
+    reason: Forbidden
+  - expression: "!has(object.spec.parametersRefs)"
+    message: "parametersRefs is not available yet"
+    reason: Forbidden
+  - expression: "!has(object.spec.parameters)"
+    message: "parameters is not available yet"
+    reason: Forbidden
+  - expression: "!has(object.spec.restore)"
+    message: "restore is not available yet"
+    reason: Forbidden
+  # An observed cluster sets neither, and once taken over it may leave them to the DB system.
+  - expression: |-
+      has(object.spec.version) || (has(object.spec.observe) && object.spec.observe)
+      || (oldObject != null && !has(oldObject.spec.version))
+    message: "version is required: a cluster without a class sets it"
+    reason: Invalid
+  - expression: |-
+      (has(object.spec.storage) && has(object.spec.storage.sizeGB)) || (has(object.spec.observe) && object.spec.observe)
+      || (oldObject != null && !(has(oldObject.spec.storage) && has(oldObject.spec.storage.sizeGB)))
+    message: "storage.sizeGB is required: a cluster without a class sets it"
+    reason: Invalid
+  # An entry's object, named by ref, is checked when the cluster is composed.
+  - expression: |-
+      !(has(object.spec.observe) && object.spec.observe)
+      || (has(object.spec.providerConfigs) && object.spec.providerConfigs.exists(e, has(e.ref) || (has(e.spec) && has(e.spec.id))))
+    message: "observe needs the id of the resource to observe in its provider configuration entry"
+    reason: Invalid
+  - expression: |-
+      oldObject != null || (has(object.spec.observe) && object.spec.observe) || !has(object.spec.providerConfigs)
+      || !object.spec.providerConfigs.exists(e, has(e.spec) && has(e.spec.id))
+    message: "id names an existing resource, which a cluster observes first: create it with observe: true"
+    reason: Invalid
+  # A provider configuration object keeps these by its own schema; an inline entry keeps them here.
+  - expression: |-
+      oldObject == null || !has(object.spec.providerConfigs) || !has(oldObject.spec.providerConfigs)
+      || object.spec.providerConfigs.all(e, !has(e.spec) || oldObject.spec.providerConfigs.all(o,
+        o.kind != e.kind || o.apiVersion.split('/')[0] != e.apiVersion.split('/')[0] || !has(o.spec)
+        || (has(e.spec.id) == has(o.spec.id) && (!has(e.spec.id) || e.spec.id == o.spec.id))))
+    message: "id is set at creation only"
+    reason: Forbidden
+  - expression: |-
+      oldObject == null || !has(object.spec.providerConfigs) || !has(oldObject.spec.providerConfigs)
+      || object.spec.providerConfigs.all(e, !has(e.spec) || oldObject.spec.providerConfigs.all(o,
+        o.kind != e.kind || o.apiVersion.split('/')[0] != e.apiVersion.split('/')[0] || !has(o.spec)
+        || (has(e.spec.fromBackup) == has(o.spec.fromBackup) && (!has(e.spec.fromBackup) || e.spec.fromBackup == o.spec.fromBackup))))
+    message: "fromBackup is set at creation only"
+    reason: Forbidden
+  - expression: "oldObject == null || !has(oldObject.spec.version) || object.spec.version == oldObject.spec.version"
+    message: "version cannot change yet: an in-place major version upgrade is not available"
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: platform-apis-postgresqlcluster-fields
+spec:
+  policyName: platform-apis-postgresqlcluster-fields
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: platform-apis-postgresqlcluster-deletion
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["database.entigo.com"]
+      apiVersions: ["v1alpha2"]
+      operations: ["DELETE"]
+      resources: ["postgresqlclusters"]
+  validations:
+  # Unset, deletionProtection takes the implementation's default, true. An observed cluster holds no
+  # data of its own: deleting it leaves the resource it observes.
+  - expression: |-
+      (has(oldObject.spec.deletionProtection) && oldObject.spec.deletionProtection == false)
+      || (has(oldObject.spec.observe) && oldObject.spec.observe)
+    message: "PostgreSQLCluster is protected from deletion. Set spec.deletionProtection to false before deleting."
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: platform-apis-postgresqlcluster-deletion
+spec:
+  policyName: platform-apis-postgresqlcluster-deletion
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {}
+---
+# Deleting the resource that holds a protected cluster's data, such as its DB system, deletes the
+# data, and Crossplane then creates an empty one in its place.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: platform-apis-postgresqlcluster-data-deletion
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        database.entigo.com/deletion-protection: "true"
+    resourceRules:
+    - apiGroups: ["*"]
+      apiVersions: ["*"]
+      operations: ["DELETE"]
+      resources: ["*"]
+      scope: Namespaced
+  # Crossplane is not exempt: it deletes only what the function stops composing, which must not take
+  # a protected cluster's data. Deleting a cluster leaves its resources to the garbage collector,
+  # and the label can still be set when a cluster is deleted right after its protection is switched
+  # off.
+  matchConditions:
+  - name: not-garbage-collector
+    expression: 'request.userInfo.username != "system:serviceaccount:kube-system:generic-garbage-collector"'
+  validations:
+  - expression: "false"
+    messageExpression: >-
+      request.kind.kind + " holds the data of a PostgreSQLCluster protected from deletion. Set spec.deletionProtection to false on the PostgreSQLCluster first."
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: platform-apis-postgresqlcluster-data-deletion
+spec:
+  policyName: platform-apis-postgresqlcluster-data-deletion
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {}
+{{- end }}

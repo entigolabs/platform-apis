@@ -20,17 +20,18 @@ const (
 
 	// ── Configuration names ───────────────────────────────────────────────────
 
-	CronjobConfigurationName    = "platform-apis-cronjob"
-	KafkaConfigurationName      = "platform-apis-kafka"
-	MariadbConfigurationName    = "platform-apis-mariadb"
-	PostgresqlConfigurationName = "platform-apis-postgresql"
-	RabbitMQConfigurationName   = "platform-apis-rabbitmq"
-	RepositoryConfigurationName = "platform-apis-repository"
-	S3BucketConfigurationName   = "platform-apis-s3bucket"
-	ValkeyConfigurationName     = "platform-apis-valkey"
-	WebaccessConfigurationName  = "platform-apis-webaccess"
-	WebappConfigurationName     = "platform-apis-webapp"
-	ZoneConfigurationName       = "platform-apis-zone"
+	CronjobConfigurationName           = "platform-apis-cronjob"
+	KafkaConfigurationName             = "platform-apis-kafka"
+	MariadbConfigurationName           = "platform-apis-mariadb"
+	PostgresqlConfigurationName        = "platform-apis-postgresql"
+	PostgreSQLClusterConfigurationName = "platform-apis-postgresqlcluster"
+	RabbitMQConfigurationName          = "platform-apis-rabbitmq"
+	RepositoryConfigurationName        = "platform-apis-repository"
+	S3BucketConfigurationName          = "platform-apis-s3bucket"
+	ValkeyConfigurationName            = "platform-apis-valkey"
+	WebaccessConfigurationName         = "platform-apis-webaccess"
+	WebappConfigurationName            = "platform-apis-webapp"
+	ZoneConfigurationName              = "platform-apis-zone"
 
 	// ── Function names ────────────────────────────────────────────────────────
 
@@ -125,6 +126,26 @@ const (
 	// A node of a finished rollout can stay Ready while cordoned until Kubernetes notices its
 	// instance is gone, ~40-50s.
 	rolloutDrainGrace = 2 * time.Minute
+
+	// ── PostgreSQLCluster on OCI ─────────────────────────────────────────────
+
+	PostgreSQLClusterKind      = "postgresqlclusters.database.entigo.com"
+	PostgreSQLClusterNamespace = "test-postgresqlcluster"
+	PostgreSQLClusterName      = "pgc-oci"
+	PostgreSQLClusterSecret    = "pgc-oci-dbadmin"
+	PostgreSQLClusterClient    = "pgc-oci-client"
+
+	PostgreSQLClusterUser       = "app"
+	PostgreSQLClusterUserSecret = "pgc-oci-app"
+	PostgreSQLClusterUserClient = "pgc-oci-user-client"
+	PostgreSQLClusterDatabase   = "appdb"
+	PostgreSQLClusterCheck      = "pgc-oci-contents-check"
+	// A user in another namespace of the Zone, with a Secret name of its own.
+	PostgreSQLClusterRemoteNamespace = "test-postgresqlcluster-remote"
+	PostgreSQLClusterRemoteUser      = "remote"
+	PostgreSQLClusterRemoteSecret    = "remote-login"
+	OCIDBSystemKind                  = "psqldbsystems.psql.oci.m.upbound.io"
+	PostgreSQLOCIConfigKind          = "postgresqlociconfigs.oci.database.entigo.com"
 
 	// ── CronJob ───────────────────────────────────────────────────────────────
 
