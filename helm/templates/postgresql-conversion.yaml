@@ -136,8 +136,11 @@ spec:
           requests:
             cpu: 5m
             memory: 32Mi
+            ephemeral-storage: 10Mi
           limits:
+            cpu: 200m
             memory: 128Mi
+            ephemeral-storage: 50Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -166,6 +169,23 @@ spec:
   - name: https
     port: 443
     targetPort: https
+---
+# Only the API server calls the webhook; it comes from outside the pod network, so the port is open
+# to any source. Egress stays open: the webhook writes its CA through the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes:
+  - Ingress
+  ingress:
+  - ports:
+    - protocol: TCP
+      port: 9443
 ---
 # Kyverno reads the CA from the ConfigMap, never the Secret with the serving key.
 apiVersion: rbac.authorization.k8s.io/v1
