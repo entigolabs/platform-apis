@@ -96,6 +96,8 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		return
 	}
 
+	t.Run("observe", func(t *testing.T) { testPostgreSQLClusterObserve(t, cluster, ns) })
+
 	// Changes to the running cluster, each checked in OCI's own state and by connecting again.
 	db, err := getFirstByLabel(t, ns, OCIDBSystemKind, PostgreSQLClusterName)
 	require.NoError(t, err)
@@ -172,6 +174,39 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	})
 
 	t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })
+}
+
+// testPostgreSQLClusterObserve observes the suite's DB system from a second cluster.
+func testPostgreSQLClusterObserve(t *testing.T, cluster, ns *terrak8s.KubectlOptions) {
+	db, err := getFirstByLabel(t, ns, OCIDBSystemKind, PostgreSQLClusterName)
+	require.NoError(t, err)
+	id := getField(t, ns, OCIDBSystemKind, db, ".status.atProvider.id")
+	require.NotEmpty(t, id)
+	applyTemplate(t, cluster, "./templates/postgresqlcluster_oci_observed.yaml", struct{ ID string }{id})
+
+	t.Run("ready", func(t *testing.T) {
+		waitSyncedAndReady(t, ns, PostgreSQLClusterKind, PostgreSQLClusterObserved, 60, 10*time.Second)
+	})
+	if t.Failed() {
+		return
+	}
+	t.Run("status", func(t *testing.T) {
+		require.Equal(t, getField(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.endpoint.host"),
+			getField(t, ns, PostgreSQLClusterKind, PostgreSQLClusterObserved, ".status.endpoint.host"))
+	})
+	t.Run("secret-without-password", func(t *testing.T) {
+		for _, key := range []string{"endpoint", "port", "username"} {
+			waitFieldNonEmpty(t, ns, "secret", PostgreSQLClusterObservedSecret, ".data."+key, 30, 10*time.Second)
+		}
+		require.Empty(t, getField(t, ns, "secret", PostgreSQLClusterObservedSecret, ".data.password"))
+	})
+	t.Run("deleted", func(t *testing.T) {
+		_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", PostgreSQLClusterKind, PostgreSQLClusterObserved, "--wait=false")
+		require.NoError(t, err)
+		waitGone(t, ns, PostgreSQLClusterKind, PostgreSQLClusterObserved, 30)
+		waitSyncedAndReady(t, ns, OCIDBSystemKind, db, 6, 10*time.Second)
+		waitSyncedAndReady(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, 6, 10*time.Second)
+	})
 }
 
 // testPostgreSQLClusterContents creates a user and a database on the cluster in v1alpha2, logs in
@@ -401,6 +436,7 @@ func writeTemp(t *testing.T, content string) string {
 }
 
 func cleanupPostgreSQLClusterOCI(t *testing.T, cluster, ns *terrak8s.KubectlOptions) {
+	cleanupDeleteAndWait(t, ns, PostgreSQLClusterKind, PostgreSQLClusterObserved, 30)
 	_, _ = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "pod", PostgreSQLClusterClient, PostgreSQLClusterUserClient,
 		PostgreSQLClusterCheck, "--ignore-not-found")
 	// The cluster's users and databases block its deletion, so they go first.
