@@ -129,13 +129,13 @@ const (
 
 	// ── PostgreSQLCluster on OCI ─────────────────────────────────────────────
 
-	PostgreSQLClusterKind      = "postgresqlclusters.database.entigo.com"
-	PostgreSQLClusterNamespace = "test-postgresqlcluster"
-	PostgreSQLClusterName      = "pgc-oci"
-	PostgreSQLClusterSecret    = "pgc-oci-dbadmin"
+	PostgreSQLClusterKind           = "postgresqlclusters.database.entigo.com"
+	PostgreSQLClusterNamespace      = "test-postgresqlcluster"
+	PostgreSQLClusterName           = "pgc-oci"
+	PostgreSQLClusterSecret         = "pgc-oci-dbadmin"
 	PostgreSQLClusterObserved       = "pgc-oci-observed"
 	PostgreSQLClusterObservedSecret = "pgc-oci-observed-dbadmin"
-	PostgreSQLClusterClient    = "pgc-oci-client"
+	PostgreSQLClusterClient         = "pgc-oci-client"
 
 	PostgreSQLClusterUser       = "app"
 	PostgreSQLClusterUserSecret = "pgc-oci-app"
