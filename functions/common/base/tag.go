@@ -58,7 +58,7 @@ func resolveFieldPath(obj client.Object, fieldPath []string) bool {
 		return found
 	}
 	t := reflect.TypeOf(obj)
-	for t.Kind() == reflect.Ptr {
+	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	for _, name := range fieldPath {
@@ -75,7 +75,7 @@ func resolveFieldPath(obj client.Object, fieldPath []string) bool {
 			}
 			if tag == name {
 				t = field.Type
-				for t.Kind() == reflect.Ptr {
+				for t.Kind() == reflect.Pointer {
 					t = t.Elem()
 				}
 				found = true

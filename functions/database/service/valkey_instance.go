@@ -7,10 +7,8 @@ import (
 	"maps"
 	"strings"
 
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
@@ -204,8 +202,8 @@ func (g *valkeyInstanceGenerator) replicationGroupSwitchedTo(parameterGroupName 
 	return found && appliedName != "" && appliedName == parameterGroupName
 }
 
-func (g *valkeyInstanceGenerator) providerConfigRef() *xpvcommon.ProviderConfigReference {
-	return &xpvcommon.ProviderConfigReference{Kind: "ClusterProviderConfig", Name: g.env.AWSProvider}
+func (g *valkeyInstanceGenerator) providerConfigRef() *xpv2.ProviderConfigReference {
+	return &xpv2.ProviderConfigReference{Kind: "ClusterProviderConfig", Name: g.env.AWSProvider}
 }
 
 func (g *valkeyInstanceGenerator) buildTags() map[string]*string {
@@ -233,7 +231,7 @@ func (g *valkeyInstanceGenerator) buildParameterGroup(objects map[string]client.
 		TypeMeta:   metav1.TypeMeta{APIVersion: elasticacheApiVersion, Kind: "ParameterGroup"},
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: elasticachemv1beta1.ParameterGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference: g.providerConfigRef(),
 			},
 			ForProvider: elasticachemv1beta1.ParameterGroupParameters{
@@ -258,9 +256,9 @@ func (g *valkeyInstanceGenerator) buildReplicationGroup(objects map[string]clien
 		TypeMeta:   metav1.TypeMeta{APIVersion: elasticacheApiVersion, Kind: "ReplicationGroup"},
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: elasticachemv1beta1.ReplicationGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference:          g.providerConfigRef(),
-				WriteConnectionSecretToReference: &xpv2v1.LocalSecretReference{Name: name},
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: name},
 			},
 			ForProvider: elasticachemv1beta1.ReplicationGroupParameters{
 				Region:                   &g.region,
@@ -275,8 +273,8 @@ func (g *valkeyInstanceGenerator) buildReplicationGroup(objects map[string]clien
 				AutoMinorVersionUpgrade:  new(fmt.Sprintf("%t", g.instance.Spec.AutoMinorVersionUpgrade)),
 				AtRestEncryptionEnabled:  new("true"),
 				TransitEncryptionEnabled: base.BoolPtr(true),
-				AuthTokenSecretRef: &xpv2v1.LocalSecretKeySelector{
-					LocalSecretReference: xpv2v1.LocalSecretReference{Name: name + "-auth-token"},
+				AuthTokenSecretRef: &xpv2.LocalSecretKeySelector{
+					LocalSecretReference: xpv2.LocalSecretReference{Name: name + "-auth-token"},
 					Key:                  "auth-token",
 				},
 				AutoGenerateAuthToken:   base.BoolPtr(true),
@@ -286,7 +284,7 @@ func (g *valkeyInstanceGenerator) buildReplicationGroup(objects map[string]clien
 				SnapshotWindow:          &g.instance.Spec.SnapshotWindow,
 				SnapshotRetentionLimit:  &g.instance.Spec.SnapshotRetentionLimit,
 				SubnetGroupName:         &g.subnetGroupName,
-				SecurityGroupIDRefs: []xpv2v1.NamespacedReference{
+				SecurityGroupIDRefs: []xpv2.NamespacedReference{
 					{Name: name},
 				},
 				Tags: tags,
@@ -317,13 +315,13 @@ func (g *valkeyInstanceGenerator) buildSecurityGroup(objects map[string]client.O
 		TypeMeta:   metav1.TypeMeta{APIVersion: ec2ApiVersion, Kind: "SecurityGroup"},
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: ec2mv1beta1.SecurityGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference: g.providerConfigRef(),
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupParameters_2{
 				Region:      &g.region,
 				Description: new(fmt.Sprintf("Security group for Valkey %s", name)),
-				VPCIDRef:    &xpv2v1.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
+				VPCIDRef:    &xpv2.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
 				Tags:        tags,
 			},
 		},
@@ -349,13 +347,13 @@ func (g *valkeyInstanceGenerator) buildSecurityGroupRules(objects map[string]cli
 			TypeMeta:   metav1.TypeMeta{APIVersion: ec2ApiVersion, Kind: "SecurityGroupRule"},
 			ObjectMeta: metav1.ObjectMeta{Name: ruleName},
 			Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-				ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+				ManagedResourceSpec: xpv2.ManagedResourceSpec{
 					ProviderConfigReference: g.providerConfigRef(),
 				},
 				ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 					Region:             &g.region,
 					Type:               new("ingress"),
-					SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: name},
+					SecurityGroupIDRef: &xpv2.NamespacedReference{Name: name},
 					Protocol:           new("tcp"),
 					FromPort:           &port,
 					ToPort:             &port,
@@ -387,7 +385,7 @@ func (g *valkeyInstanceGenerator) buildSecretsManagerResources(objects map[strin
 		TypeMeta:   metav1.TypeMeta{APIVersion: secretsmanagerApiVersion, Kind: "Secret"},
 		ObjectMeta: metav1.ObjectMeta{Name: secretName},
 		Spec: smv1beta1.SecretSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider:         smSecretParams,
 		},
 	}
@@ -400,12 +398,12 @@ func (g *valkeyInstanceGenerator) buildSecretsManagerResources(objects map[strin
 		TypeMeta:   metav1.TypeMeta{APIVersion: secretsmanagerApiVersion, Kind: "SecretVersion"},
 		ObjectMeta: metav1.ObjectMeta{Name: secretName},
 		Spec: smv1beta1.SecretVersionSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: smv1beta1.SecretVersionParameters{
 				Region:      &g.region,
-				SecretIDRef: &xpv2v1.NamespacedReference{Name: secretName},
-				SecretStringSecretRef: &xpv2v1.LocalSecretKeySelector{
-					LocalSecretReference: xpv2v1.LocalSecretReference{Name: secretName},
+				SecretIDRef: &xpv2.NamespacedReference{Name: secretName},
+				SecretStringSecretRef: &xpv2.LocalSecretKeySelector{
+					LocalSecretReference: xpv2.LocalSecretReference{Name: secretName},
 					Key:                  "credentials.json",
 				},
 			},

@@ -14,7 +14,7 @@ Test Suite consists of 2 test steps:
 2. End-2-end (live platform-apis package) tests:
     * Running in AWS cluster using entigo-infralib test image.
 
-All test written in Go (v. 1.25.7)
+All test written in Go (v. 1.27)
 
 ---
 

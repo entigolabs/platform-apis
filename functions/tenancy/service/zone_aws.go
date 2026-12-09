@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -201,9 +201,9 @@ func (g awsZoneGenerator) generateLaunchTemplates() map[string]client.Object {
 				Labels:      labels,
 			},
 			Spec: ec2v1beta1.LaunchTemplateSpec{
-				ResourceSpec: v1.ResourceSpec{
-					ManagementPolicies: []v1.ManagementAction{v1.ManagementActionAll},
-					ProviderConfigReference: &v1.Reference{
+				ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+					ManagementPolicies: []xpv2.ManagementAction{xpv2.ManagementActionAll},
+					ProviderConfigReference: &xpv2.Reference{
 						Name: g.env.AWSProvider,
 					},
 					DeletionPolicy: "Delete",
@@ -554,9 +554,9 @@ func (g awsZoneGenerator) getIAMRole(name, assumeRolePolicy string) *iamv1beta1.
 			Annotations: g.zoneAnnotations,
 		},
 		Spec: iamv1beta1.RoleSpec{
-			ResourceSpec: v1.ResourceSpec{
-				ManagementPolicies: []v1.ManagementAction{v1.ManagementActionAll},
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ManagementPolicies: []xpv2.ManagementAction{xpv2.ManagementActionAll},
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
@@ -579,14 +579,14 @@ func (g awsZoneGenerator) getIAMRolePolicyAttachment(name, policyArn string) *ia
 			Annotations: g.zoneAnnotations,
 		},
 		Spec: iamv1beta1.RolePolicyAttachmentSpec{
-			ResourceSpec: v1.ResourceSpec{
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
 			ForProvider: iamv1beta1.RolePolicyAttachmentParameters{
 				PolicyArn: &policyArn,
-				RoleRef: &v1.Reference{
+				RoleRef: &xpv2.Reference{
 					Name: g.zone.Name,
 				},
 			},
@@ -606,13 +606,13 @@ func (g awsZoneGenerator) getIAMRolePolicyAttachmentWithArnRef(name, policyArnRe
 		},
 		Spec: iamv1beta1.RolePolicyAttachmentSpec{
 			ForProvider: iamv1beta1.RolePolicyAttachmentParameters{
-				PolicyArnRef: &v1.Reference{Name: policyArnRef},
-				RoleRef: &v1.Reference{
+				PolicyArnRef: &xpv2.Reference{Name: policyArnRef},
+				RoleRef: &xpv2.Reference{
 					Name: g.zone.Name,
 				},
 			},
-			ResourceSpec: v1.ResourceSpec{
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
@@ -630,16 +630,16 @@ func (g awsZoneGenerator) getAccessEntry(name string) client.Object {
 			Name: name,
 		},
 		Spec: eksv1beta1.AccessEntrySpec{
-			ResourceSpec: v1.ResourceSpec{
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
 			ForProvider: eksv1beta1.AccessEntryParameters{
-				ClusterNameRef: &v1.Reference{
+				ClusterNameRef: &xpv2.Reference{
 					Name: g.cluster.GetName(),
 				},
-				PrincipalArnFromRoleRef: &v1.Reference{
+				PrincipalArnFromRoleRef: &xpv2.Reference{
 					Name: name,
 				},
 				Type:   base.StringPtr("EC2_LINUX"),
@@ -741,9 +741,9 @@ func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2
 			Annotations: annotations,
 		},
 		Spec: eksv1beta1.NodeGroupSpec{
-			ResourceSpec: v1.ResourceSpec{
-				ManagementPolicies: []v1.ManagementAction{v1.ManagementActionAll},
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ManagementPolicies: []xpv2.ManagementAction{xpv2.ManagementActionAll},
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
@@ -752,7 +752,7 @@ func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2
 					Name:    base.StringPtr(zonePool),
 					Version: &version,
 				}},
-				ClusterNameRef: &v1.Reference{
+				ClusterNameRef: &xpv2.Reference{
 					Name: g.cluster.GetName(),
 				},
 				Version:        g.cluster.Status.AtProvider.Version,
@@ -763,7 +763,7 @@ func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2
 				InstanceTypes:  toInstanceTypePointers(instanceTypes),
 				SubnetIds:      subnetIds,
 				Labels:         eksLabels,
-				NodeRoleArnRef: &v1.Reference{
+				NodeRoleArnRef: &xpv2.Reference{
 					Name: zoneName,
 				},
 				Tags:         tags,

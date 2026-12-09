@@ -8,9 +8,7 @@ import (
 	"math/big"
 	"strings"
 
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
@@ -205,8 +203,8 @@ func (g *rabbitMQBrokerGenerator) buildConfiguration() client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "Configuration", APIVersion: mqApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: configName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: mqv1beta1.ConfigurationSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: mqv1beta1.ConfigurationParameters_2{
 				Name:          &configName,
@@ -411,12 +409,12 @@ func (g *rabbitMQBrokerGenerator) buildSecurityGroup() map[string]client.Object 
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroup", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: sgName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: ec2mv1beta1.SecurityGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupParameters_2{
 				Region:      region,
-				VPCIDRef:    &xpv2v1.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
+				VPCIDRef:    &xpv2.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
 				Description: &description,
 				Tags:        map[string]*string{"Name": &sgName},
 			},
@@ -434,12 +432,12 @@ func (g *rabbitMQBrokerGenerator) buildSecurityGroup() map[string]client.Object 
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("ingress"),
 				FromPort:           &amqpsPort,
 				ToPort:             &amqpsPort,
@@ -455,12 +453,12 @@ func (g *rabbitMQBrokerGenerator) buildSecurityGroup() map[string]client.Object 
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: consoleIngressName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("ingress"),
 				FromPort:           &consolePort,
 				ToPort:             &consolePort,
@@ -476,12 +474,12 @@ func (g *rabbitMQBrokerGenerator) buildSecurityGroup() map[string]client.Object 
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: mgmtIngressName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("ingress"),
 				FromPort:           &mgmtPort,
 				ToPort:             &mgmtPort,
@@ -498,12 +496,12 @@ func (g *rabbitMQBrokerGenerator) buildSecurityGroup() map[string]client.Object 
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: egressName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("egress"),
 				FromPort:           &egressPort,
 				ToPort:             &egressPort,
@@ -539,9 +537,9 @@ func (g *rabbitMQBrokerGenerator) buildBroker() client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "Broker", APIVersion: mqApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: brokerName, Namespace: g.rabbitMQBroker.Namespace},
 		Spec: mqv1beta1.BrokerSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference:          &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
-				WriteConnectionSecretToReference: &xpv2v1.LocalSecretReference{Name: GetConnectionSecretName(g.rabbitMQBroker.Name)},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference:          &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: GetConnectionSecretName(g.rabbitMQBroker.Name)},
 			},
 			ForProvider: mqv1beta1.BrokerParameters{
 				BrokerName:              &brokerName,
@@ -563,8 +561,8 @@ func (g *rabbitMQBrokerGenerator) buildBroker() client.Object {
 				User: []mqv1beta1.UserInitParameters{{
 					Username:      new(g.username),
 					ConsoleAccess: new(true),
-					PasswordSecretRef: xpv2v1.LocalSecretKeySelector{
-						LocalSecretReference: xpv2v1.LocalSecretReference{Name: GetCredentialsSecretName(g.rabbitMQBroker.Name)},
+					PasswordSecretRef: xpv2.LocalSecretKeySelector{
+						LocalSecretReference: xpv2.LocalSecretReference{Name: GetCredentialsSecretName(g.rabbitMQBroker.Name)},
 						Key:                  "password",
 					},
 				}},
@@ -573,7 +571,7 @@ func (g *rabbitMQBrokerGenerator) buildBroker() client.Object {
 	}
 
 	if !g.rabbitMQBroker.Spec.PubliclyAccessible {
-		broker.Spec.ForProvider.SecurityGroupRefs = []xpv2v1.NamespacedReference{{Name: string(g.names.sg)}}
+		broker.Spec.ForProvider.SecurityGroupRefs = []xpv2.NamespacedReference{{Name: string(g.names.sg)}}
 		// Also set the resolved id once the SecurityGroup is observed. The provider's reference resolver
 		// persists resolved values with a server-side-apply patch that carries only the fields it changed,
 		// so a field only it owns is dropped whenever it re-resolves another reference on the broker (it
@@ -588,13 +586,13 @@ func (g *rabbitMQBrokerGenerator) buildBroker() client.Object {
 
 	if g.rabbitMQBroker.Spec.Configuration != nil {
 		target := g.brokerConfigurationTarget()
-		resolveAlways := xpv2v1.ResolvePolicyAlways
+		resolveAlways := xpv2.ResolvePolicyAlways
 		broker.Spec.ForProvider.Configuration = &mqv1beta1.ConfigurationParameters{
 			ID: target.id,
-			IDRef: &xpv2v1.NamespacedReference{
+			IDRef: &xpv2.NamespacedReference{
 				Name:      target.name,
 				Namespace: g.rabbitMQBroker.Namespace,
-				Policy:    &xpv2v1.Policy{Resolve: &resolveAlways},
+				Policy:    &xpv2.Policy{Resolve: &resolveAlways},
 			},
 			Revision: target.revision,
 		}
@@ -608,7 +606,7 @@ func (g *rabbitMQBrokerGenerator) buildBroker() client.Object {
 		}
 	}
 
-	broker.SetManagementPolicies(xpv2v1.ManagementPolicies{"*"})
+	broker.SetManagementPolicies(xpv2.ManagementPolicies{"*"})
 	return broker
 }
 

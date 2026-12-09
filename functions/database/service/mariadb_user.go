@@ -6,10 +6,8 @@ import (
 	"strings"
 
 	mysqlv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/mysql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
-	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	protectionv1beta1 "github.com/crossplane/crossplane/apis/v2/protection/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -127,8 +125,8 @@ func (g *mariaDBUserGenerator) buildUser() client.Object {
 		},
 		Spec: mysqlv1alpha1.UserSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				WriteConnectionSecretToReference: &xpv1.LocalSecretReference{Name: connSecretName},
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: connSecretName},
+				ProviderConfigReference: &xpv2.ProviderConfigReference{
 					Kind: "ProviderConfig",
 					Name: g.providerConfigName,
 				},
@@ -169,7 +167,7 @@ func (g *mariaDBUserGenerator) buildGrants() map[string]client.Object {
 			},
 			Spec: mysqlv1alpha1.GrantSpec{
 				ManagedResourceSpec: xpv2.ManagedResourceSpec{
-					ProviderConfigReference: &xpvcommon.ProviderConfigReference{
+					ProviderConfigReference: &xpv2.ProviderConfigReference{
 						Kind: "ProviderConfig",
 						Name: g.providerConfigName,
 					},
@@ -180,7 +178,7 @@ func (g *mariaDBUserGenerator) buildGrants() map[string]client.Object {
 			},
 		}
 
-		grant.Spec.ForProvider.DatabaseRef = &xpv1.NamespacedReference{
+		grant.Spec.ForProvider.DatabaseRef = &xpv2.NamespacedReference{
 			Name:      g.mariaDBDatabase.Name,
 			Namespace: g.mariaDBUser.Namespace,
 		}
@@ -211,7 +209,7 @@ func (g *mariaDBUserGenerator) buildGrantUsages() map[string]client.Object {
 		convertedUserName := strings.ReplaceAll(user, "_", "-")
 		grantName := base.GenerateEligibleKubernetesFullName(grantPrefix + g.mariaDBUser.Name + "-" + convertedUserName + "-" + g.mariaDBUser.Spec.InstanceRef.Name)
 		usageName := base.GenerateEligibleKubernetesFullName("usage-grant-" + g.mariaDBUser.Name + "-" + convertedUserName + "-" + g.mariaDBUser.Spec.InstanceRef.Name)
-		usage := &xpv1beta1.Usage{
+		usage := &protectionv1beta1.Usage{
 			TypeMeta: metav1.TypeMeta{
 				Kind:       "Usage",
 				APIVersion: crossplaneProtectionApiVersion,
@@ -220,19 +218,19 @@ func (g *mariaDBUserGenerator) buildGrantUsages() map[string]client.Object {
 				Name:      usageName,
 				Namespace: g.mariaDBUser.Namespace,
 			},
-			Spec: xpv1beta1.UsageSpec{
+			Spec: protectionv1beta1.UsageSpec{
 				ReplayDeletion: new(true),
-				Of: xpv1beta1.Resource{
+				Of: protectionv1beta1.NamespacedResource{
 					Kind:       "User",
 					APIVersion: mySqlApiVersion,
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.NamespacedResourceRef{
 						Name: g.mariaDBUser.Name,
 					},
 				},
-				By: &xpv1beta1.Resource{
+				By: &protectionv1beta1.Resource{
 					Kind:       "Grant",
 					APIVersion: mySqlApiVersion,
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.ResourceRef{
 						Name: grantName,
 					},
 				},
@@ -252,7 +250,7 @@ func (g *mariaDBUserGenerator) buildDatabaseProtections() map[string]client.Obje
 		convertedUserName := strings.ReplaceAll(user, "_", "-")
 		grantName := base.GenerateEligibleKubernetesFullName(grantPrefix + g.mariaDBUser.Name + "-" + convertedUserName + "-" + g.mariaDBUser.Spec.InstanceRef.Name)
 		protectionName := base.GenerateEligibleKubernetesFullName("db-protection-" + g.mariaDBUser.Name + "-" + convertedUserName + "-" + g.mariaDBUser.Spec.InstanceRef.Name)
-		usage := &xpv1beta1.Usage{
+		usage := &protectionv1beta1.Usage{
 			TypeMeta: metav1.TypeMeta{
 				Kind:       "Usage",
 				APIVersion: "protection.crossplane.io/v1beta1",
@@ -261,19 +259,19 @@ func (g *mariaDBUserGenerator) buildDatabaseProtections() map[string]client.Obje
 				Name:      protectionName,
 				Namespace: g.mariaDBUser.Namespace,
 			},
-			Spec: xpv1beta1.UsageSpec{
+			Spec: protectionv1beta1.UsageSpec{
 				ReplayDeletion: new(true),
-				Of: xpv1beta1.Resource{
+				Of: protectionv1beta1.NamespacedResource{
 					Kind:       "MariaDBDatabase",
 					APIVersion: "database.entigo.com/v1alpha1",
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.NamespacedResourceRef{
 						Name: g.mariaDBDatabase.Name,
 					},
 				},
-				By: &xpv1beta1.Resource{
+				By: &protectionv1beta1.Resource{
 					Kind:       "Grant",
 					APIVersion: mySqlApiVersion,
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.ResourceRef{
 						Name: grantName,
 					},
 				},
@@ -286,7 +284,7 @@ func (g *mariaDBUserGenerator) buildDatabaseProtections() map[string]client.Obje
 
 func (g *mariaDBUserGenerator) buildInstanceProtection() client.Object {
 
-	usage := &xpv1beta1.Usage{
+	usage := &protectionv1beta1.Usage{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "Usage",
 			APIVersion: "protection.crossplane.io/v1beta1",
@@ -295,19 +293,19 @@ func (g *mariaDBUserGenerator) buildInstanceProtection() client.Object {
 			Name:      "user-" + g.mariaDBUser.Name + "-instance-protection",
 			Namespace: g.mariaDBUser.Namespace,
 		},
-		Spec: xpv1beta1.UsageSpec{
+		Spec: protectionv1beta1.UsageSpec{
 			ReplayDeletion: new(true),
-			Of: xpv1beta1.Resource{
+			Of: protectionv1beta1.NamespacedResource{
 				Kind:       "MariaDBInstance",
 				APIVersion: "database.entigo.com/v1alpha1",
-				ResourceRef: &xpv1beta1.ResourceRef{
+				ResourceRef: &protectionv1beta1.NamespacedResourceRef{
 					Name: g.mariaDBUser.Spec.InstanceRef.Name,
 				},
 			},
-			By: &xpv1beta1.Resource{
+			By: &protectionv1beta1.Resource{
 				Kind:       "User",
 				APIVersion: mySqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{
+				ResourceRef: &protectionv1beta1.ResourceRef{
 					Name: g.mariaDBUser.Name,
 				},
 			},

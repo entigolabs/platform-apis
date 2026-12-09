@@ -7,9 +7,8 @@ import (
 	"time"
 
 	postgresv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/postgresql/v1alpha1"
-	xpv1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
-	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	protectionv1beta1 "github.com/crossplane/crossplane/apis/v2/protection/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
@@ -148,7 +147,7 @@ func (g *pgUserGenerator) buildRole() map[string]client.Object {
 		},
 		Spec: postgresv1alpha1.RoleSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				WriteConnectionSecretToReference: &xpv1.LocalSecretReference{Name: g.secretName},
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: g.secretName},
 				ProviderConfigReference:          new(g.parent.providerConfig),
 			},
 			ForProvider: postgresv1alpha1.RoleParameters{
@@ -249,7 +248,7 @@ func (g *pgUserGenerator) buildGrantUsages() map[string]client.Object {
 		convertedRoleName := strings.ReplaceAll(role, "_", "-")
 		grantName := base.GenerateEligibleKubernetesFullName("grant-" + g.pgUser.Name + "-" + convertedRoleName + "-" + g.pgUser.Spec.InstanceRef.Name)
 		usageName := base.GenerateEligibleKubernetesFullName("usage-grant-" + g.pgUser.Name + "-" + convertedRoleName + "-" + g.pgUser.Spec.InstanceRef.Name)
-		usage := &xpv1beta1.Usage{
+		usage := &protectionv1beta1.Usage{
 			TypeMeta: metav1.TypeMeta{
 				Kind:       "Usage",
 				APIVersion: crossplaneProtectionApiVersion,
@@ -258,19 +257,19 @@ func (g *pgUserGenerator) buildGrantUsages() map[string]client.Object {
 				Name:      usageName,
 				Namespace: g.pgUser.Namespace,
 			},
-			Spec: xpv1beta1.UsageSpec{
+			Spec: protectionv1beta1.UsageSpec{
 				ReplayDeletion: new(true),
-				Of: xpv1beta1.Resource{
+				Of: protectionv1beta1.NamespacedResource{
 					Kind:       "Role",
 					APIVersion: pgSqlApiVersion,
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.NamespacedResourceRef{
 						Name: g.pgUser.Name,
 					},
 				},
-				By: &xpv1beta1.Resource{
+				By: &protectionv1beta1.Resource{
 					Kind:       "Grant",
 					APIVersion: pgSqlApiVersion,
-					ResourceRef: &xpv1beta1.ResourceRef{
+					ResourceRef: &protectionv1beta1.ResourceRef{
 						Name: grantName,
 					},
 				},
