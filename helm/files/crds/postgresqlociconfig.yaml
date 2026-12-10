@@ -19,36 +19,33 @@ spec:
           spec:
             type: object
             description: |-
-              Settings for OCI Database with PostgreSQL (principle 2).
+              Settings for OCI Database with PostgreSQL.
             properties:
               id:
                 type: string
                 description: |-
-                  The OCI Database with PostgreSQL ID of an existing resource to observe
-                  (principle 9). Set with observe; it stays when observe is removed, and the
+                  The OCI Database with PostgreSQL ID of an existing resource to observe. Set
+                  with observe; it stays when observe is removed, and the
                   object then owns the resource.
               instanceType:
                 type: string
                 description: |-
-                  The DB system shape. A .Flex shape needs ocpus and memoryGB.
-                  Default: the class's template, else the implementation's.
+                  The DB system shape, such as PostgreSQL.VM.Standard.E5.Flex. Required, except
+                  with id. A .Flex shape needs ocpus and memoryGB.
               ocpus:
                 type: number
                 description: |-
-                  Required with a .Flex shape.
-                  Default: the class's template, else the implementation's.
+                  OCPUs per node. Required with a .Flex shape.
                 minimum: 1
               memoryGB:
                 type: integer
                 description: |-
-                  Required with a .Flex shape.
-                  Default: the class's template, else the implementation's.
+                  Memory per node, in GB. Required with a .Flex shape.
                 minimum: 1
               fromBackup:
                 type: string
                 description: |-
-                  A DB system backup OCID to create the cluster from. Set at creation only; not
-                  with restore.
+                  A DB system backup OCID to create the cluster from. Set at creation only.
               iops:
                 type: integer
                 description: |-
@@ -79,7 +76,7 @@ spec:
               pointInTimeDays:
                 type: integer
                 description: |-
-                  Days back restore.pointInTime can reach, at most the cluster's
+                  Days back point-in-time recovery can reach, at most the cluster's
                   backup.retentionDays. Unset, the cluster's backup.retentionDays.
                 minimum: 1
               backupStartHourUTC:
@@ -98,7 +95,7 @@ spec:
           status:
             type: object
             description: |-
-              The shape of status.provider for OCI Database with PostgreSQL (principle 4).
+              The shape of status.provider for OCI Database with PostgreSQL.
             properties:
               instanceType:
                 type: string

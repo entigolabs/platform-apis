@@ -117,9 +117,9 @@ spec:
               secretName:
                 type: string
                 description: |-
-                  The name of the connection Secret (principle 6). The platform never overwrites a
-                  Secret that another object or person owns; set this to avoid one.
-                  Default: fixed, <instance>-<user>.
+                  The name of the connection Secret. The platform never overwrites a Secret that
+                  another object or person owns; set this to avoid one.
+                  Default: <instance>-<user>.
               login:
                 type: boolean
                 description: |-
@@ -161,6 +161,6 @@ spec:
               connectionSecret:
                 type: string
                 description: |-
-                  The Secret with this user's login (principle 6).
+                  The Secret with this user's login.
         required:
         - spec
