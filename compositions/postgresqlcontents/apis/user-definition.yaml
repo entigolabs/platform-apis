@@ -89,23 +89,24 @@ spec:
               clusterRef:
                 type: object
                 description: |-
-                  The PostgreSQLCluster this object lives in.
+                  The parent this object lives in: a PostgreSQLInstance when kind is PostgreSQLInstance,
+                  otherwise a PostgreSQLCluster.
                 properties:
                   name:
                     type: string
                     description: |-
-                      The PostgreSQLCluster.
+                      The parent's name.
                   namespace:
                     type: string
                     description: |-
-                      The PostgreSQLCluster's namespace, which must be in this object's Zone
-                      (principle 11). Unset, this object's namespace.
+                      A PostgreSQLCluster parent's namespace, which must be in this object's Zone. Unset, this
+                      object's namespace. A PostgreSQLInstance parent is always in this object's namespace.
                   kind:
                     type: string
                     description: |-
-                      Set to PostgreSQLInstance while the parent is still today's PostgreSQLInstance,
-                      so this object keeps today's behaviour; unset, a PostgreSQLCluster. It can be
-                      removed once, when the parent moves to a PostgreSQLCluster.
+                      PostgreSQLInstance when the parent is a PostgreSQLInstance; unset for a
+                      PostgreSQLCluster. It can be removed once, when the parent moves to a
+                      PostgreSQLCluster of the same name.
                     enum:
                     - PostgreSQLInstance
                 required:
@@ -116,9 +117,9 @@ spec:
               secretName:
                 type: string
                 description: |-
-                  The name of the connection Secret (principle 6). The platform never overwrites a
-                  Secret that another object or person owns; set this to avoid one.
-                  Default: fixed, <instance>-<user>.
+                  The name of the connection Secret. The platform never overwrites a Secret that
+                  another object or person owns; set this to avoid one.
+                  Default: <instance>-<user>.
               login:
                 type: boolean
                 description: |-
@@ -160,6 +161,6 @@ spec:
               connectionSecret:
                 type: string
                 description: |-
-                  The Secret with this user's login (principle 6).
+                  The Secret with this user's login.
         required:
         - spec

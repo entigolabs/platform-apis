@@ -26,23 +26,20 @@ spec:
               className:
                 type: string
                 description: |-
-                  The PostgreSQLClass: the deployment's defaults, enforced values and backend
-                  (principle 5). Unset, the default class, written at creation; without one, the
-                  object is standalone. A standalone object may add it once; it is never changed
-                  or removed.
+                  Not available yet: setting this is refused.
               observe:
                 type: boolean
                 description: |-
                   true observes an existing resource, named by the id in its provider
                   configuration entry, and never changes or deletes it. Every other common field
-                  is then rejected (principle 9). Set at creation only; removing it, once, takes
+                  is then rejected. Set at creation only; removing it, once, takes
                   ownership of the resource.
               version:
                 type: string
                 description: |-
-                  The major version, such as "17". Raising it upgrades the cluster where the
-                  backend can; the backend applies minor versions itself.
-                  Default: the class's template, else the implementation's.
+                  The major version, such as "17". Required. It cannot change yet: an in-place
+                  major version upgrade is not available. The cloud applies minor versions
+                  itself.
                 pattern: ^[0-9]+$
               storage:
                 type: object
@@ -52,37 +49,34 @@ spec:
                     description: |-
                       Disk size in GB at creation, and its floor after: raising it grows the disk, and
                       a value below the real size is ignored. The disk can be larger: it is rounded up
-                      to a size the backend accepts, and may grow further where the backend grows it.
-                      The status shows the real size.
-                      Default: the class's template, else the implementation's.
+                      to a size the cloud accepts, and may grow further where the cloud grows it.
+                      The status shows the real size. Required.
                     minimum: 1
               highAvailability:
                 type: boolean
                 description: |-
-                  A standby in another zone, with automatic failover. Refused where the backend
-                  does not support HighAvailability (principle 1).
-                  Default: the class's template, else false.
+                  A standby in another zone, with automatic failover. Refused where the cloud
+                  does not support it.
+                  Default: false.
               deletionProtection:
                 type: boolean
                 description: |-
                   Deleting the object is denied while true.
-                  Default: fixed, true.
+                  Default: true.
               backup:
                 type: object
                 properties:
                   retentionDays:
                     type: integer
                     description: |-
-                      Days automated backups are kept, within the backend's own range (principle 10).
-                      0 turns automated backups and point-in-time restore off.
-                      Default: the class's template, else 7.
+                      Days automated backups are kept, within the cloud's own range. 0 turns
+                      automated backups and point-in-time recovery off.
+                      Default: 7.
                     minimum: 0
               parametersRefs:
                 type: array
                 description: |-
-                  Reusable PostgreSQL settings: PostgreSQLParameters objects in this namespace,
-                  merged after the class's. The list merges in order, key by key, a later entry
-                  winning; a referenced object names no other.
+                  Not available yet: setting this is refused.
                 items:
                   type: object
                   properties:
@@ -98,13 +92,14 @@ spec:
               parameters:
                 type: object
                 description: |-
-                  PostgreSQL settings for this object only, merged after parametersRefs.
+                  Not available yet: setting this is refused.
                 additionalProperties:
                   type: string
               restore:
                 type: object
                 description: |-
-                  Create the cluster from another cluster's backups. Set at creation only.
+                  Not available yet: setting this is refused. To create a cluster from a
+                  backup, use fromBackup in the provider configuration entry.
                 properties:
                   fromInstance:
                     type: string
@@ -120,15 +115,15 @@ spec:
               secretName:
                 type: string
                 description: |-
-                  The name of the connection Secret (principle 6). The platform never overwrites a
-                  Secret that another object or person owns; set this to avoid one.
-                  Default: fixed, <instance>-dbadmin.
+                  The name of the admin Secret. The platform never overwrites a Secret that
+                  another object or person owns; set this to avoid one.
+                  Default: <instance>-dbadmin.
               providerConfigs:
                 type: array
                 description: |-
-                  Settings of single backends, one entry per kind (principle 2). The deployment
-                  applies the entry whose group and kind its class names, whatever its version,
-                  and ignores the others.
+                  Cloud-specific settings, one entry per kind, such as PostgreSQLOCIConfig. The
+                  cluster applies the entry for its cloud, whatever its version, and ignores the
+                  others.
                 items:
                   type: object
                   properties:
@@ -147,7 +142,7 @@ spec:
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
                       description: |-
-                        The settings, checked by the implementation that applies them (principle 10).
+                        The settings, checked when the cluster applies them.
                     ref:
                       type: object
                       description: |-
@@ -221,12 +216,11 @@ spec:
               connectionSecret:
                 type: string
                 description: |-
-                  The admin Secret, <instance>-dbadmin (principle 6).
+                  The admin Secret.
               providerConfig:
                 type: object
                 description: |-
-                  The provider configuration entries applied and ignored, as <apiVersion>, <kind>
-                  (principle 4).
+                  The provider configuration entries applied and ignored, as <apiVersion>, <kind>.
                 properties:
                   applied:
                     type: string
@@ -238,13 +232,12 @@ spec:
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
                 description: |-
-                  Each effective value and its source: the implementation's default, the class's
-                  template, the object, or the class's enforced (principle 4).
+                  Each effective value and its source: the platform's default or the object.
               provider:
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
                 description: |-
-                  Values of the applied backend, in the shape its provider configuration kind's
-                  status defines (principle 4).
+                  Values from the cloud, in the shape the status of the applied provider
+                  configuration kind defines.
         required:
         - spec
