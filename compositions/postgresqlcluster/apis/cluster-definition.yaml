@@ -26,8 +26,7 @@ spec:
               className:
                 type: string
                 description: |-
-                  Not available yet: a PostgreSQLCluster runs without a class, and setting this
-                  is refused.
+                  Not available yet: setting this is refused.
               observe:
                 type: boolean
                 description: |-
@@ -39,7 +38,7 @@ spec:
                 type: string
                 description: |-
                   The major version, such as "17". Required. It cannot change yet: an in-place
-                  major version upgrade is not available. The backend applies minor versions
+                  major version upgrade is not available. The cloud applies minor versions
                   itself.
                 pattern: ^[0-9]+$
               storage:
@@ -50,13 +49,13 @@ spec:
                     description: |-
                       Disk size in GB at creation, and its floor after: raising it grows the disk, and
                       a value below the real size is ignored. The disk can be larger: it is rounded up
-                      to a size the backend accepts, and may grow further where the backend grows it.
+                      to a size the cloud accepts, and may grow further where the cloud grows it.
                       The status shows the real size. Required.
                     minimum: 1
               highAvailability:
                 type: boolean
                 description: |-
-                  A standby in another zone, with automatic failover. Refused where the backend
+                  A standby in another zone, with automatic failover. Refused where the cloud
                   does not support it.
                   Default: false.
               deletionProtection:
@@ -70,7 +69,7 @@ spec:
                   retentionDays:
                     type: integer
                     description: |-
-                      Days automated backups are kept, within the backend's own range. 0 turns
+                      Days automated backups are kept, within the cloud's own range. 0 turns
                       automated backups and point-in-time recovery off.
                       Default: 7.
                     minimum: 0
@@ -122,8 +121,9 @@ spec:
               providerConfigs:
                 type: array
                 description: |-
-                  Settings for one backend each, one entry per kind. The deployment applies the
-                  entry for its installed backend, whatever its version, and ignores the others.
+                  Cloud-specific settings, one entry per kind, such as PostgreSQLOCIConfig. The
+                  cluster applies the entry for its cloud, whatever its version, and ignores the
+                  others.
                 items:
                   type: object
                   properties:
@@ -142,7 +142,7 @@ spec:
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
                       description: |-
-                        The settings, checked by the backend that applies them.
+                        The settings, checked when the cluster applies them.
                     ref:
                       type: object
                       description: |-
@@ -232,13 +232,12 @@ spec:
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
                 description: |-
-                  Each effective value and its source: the implementation's default or the
-                  object.
+                  Each effective value and its source: the platform's default or the object.
               provider:
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
                 description: |-
-                  Values of the applied backend, in the shape its provider configuration kind's
-                  status defines.
+                  Values from the cloud, in the shape the status of the applied provider
+                  configuration kind defines.
         required:
         - spec
