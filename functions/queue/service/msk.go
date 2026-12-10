@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	kafkanv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/namespaced/v1alpha1"
-	xpv1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis"
@@ -117,9 +117,9 @@ func (g *mskInstanceGenerator) buildMskCluster() (client.Object, error) {
 				},
 			},
 			Spec: kafkacv1beta2.ServerlessClusterSpec{
-				ResourceSpec: xpv1.ResourceSpec{
-					ProviderConfigReference: &xpv1.Reference{Name: g.env.AWSProvider},
-					ManagementPolicies:      xpv1.ManagementPolicies{"Observe"},
+				ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+					ProviderConfigReference: &xpv2.Reference{Name: g.env.AWSProvider},
+					ManagementPolicies:      xpv2.ManagementPolicies{"Observe"},
 				},
 				ForProvider: kafkacv1beta2.ServerlessClusterParameters{
 					Region: &region,
@@ -137,9 +137,9 @@ func (g *mskInstanceGenerator) buildMskCluster() (client.Object, error) {
 			},
 		},
 		Spec: kafkacv1beta3.ClusterSpec{
-			ResourceSpec: xpv1.ResourceSpec{
-				ProviderConfigReference: &xpv1.Reference{Name: g.env.AWSProvider},
-				ManagementPolicies:      xpv1.ManagementPolicies{"Observe"},
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ProviderConfigReference: &xpv2.Reference{Name: g.env.AWSProvider},
+				ManagementPolicies:      xpv2.ManagementPolicies{"Observe"},
 			},
 			ForProvider: kafkacv1beta3.ClusterParameters{
 				Region: &region,
@@ -205,10 +205,10 @@ func (g *mskInstanceGenerator) buildClusterProviderConfig() client.Object {
 		},
 		Spec: kafkanv1alpha1.ProviderConfigSpec{
 			Credentials: kafkanv1alpha1.ProviderCredentials{
-				Source: xpv1.CredentialsSourceSecret,
-				CommonCredentialSelectors: xpv1.CommonCredentialSelectors{
-					SecretRef: &xpv1.SecretKeySelector{
-						SecretReference: xpv1.SecretReference{
+				Source: xpv2.CredentialsSourceSecret,
+				CommonCredentialSelectors: xpv2.CommonCredentialSelectors{
+					SecretRef: &xpv2.SecretKeySelector{
+						SecretReference: xpv2.SecretReference{
 							Name:      string(g.names.configSecret),
 							Namespace: g.env.KafkaNamespace,
 						},

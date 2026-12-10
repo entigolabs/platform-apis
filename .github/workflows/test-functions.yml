@@ -9,8 +9,8 @@ on:
         type: string
 
 env:
-  GO_VERSION: '1.26'
-  GOLANGCI_VERSION: 'v2.10.0'
+  GO_VERSION: '1.27'
+  GOLANGCI_VERSION: 'v2.16.0'
 
 jobs:
   lint:

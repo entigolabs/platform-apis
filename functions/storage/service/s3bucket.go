@@ -6,10 +6,8 @@ import (
 	"maps"
 	"strings"
 
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis"
@@ -159,8 +157,8 @@ func (g *s3BucketGenerator) generate() (map[string]client.Object, error) {
 	return objects, nil
 }
 
-func (g *s3BucketGenerator) providerConfigRef() *xpvcommon.ProviderConfigReference {
-	return &xpvcommon.ProviderConfigReference{Kind: "ClusterProviderConfig", Name: g.env.AWSProvider}
+func (g *s3BucketGenerator) providerConfigRef() *xpv2.ProviderConfigReference {
+	return &xpv2.ProviderConfigReference{Kind: "ClusterProviderConfig", Name: g.env.AWSProvider}
 }
 
 func (g *s3BucketGenerator) buildTags() map[string]*string {
@@ -192,9 +190,9 @@ func (g *s3BucketGenerator) buildBucketResources(objects map[string]client.Objec
 			},
 		},
 		Spec: s3v1beta1.BucketSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference:          g.providerConfigRef(),
-				WriteConnectionSecretToReference: &xpv2v1.LocalSecretReference{Name: g.bucketName + "-bucket"},
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: g.bucketName + "-bucket"},
 			},
 			ForProvider: s3v1beta1.BucketParameters{
 				Region: &g.region,
@@ -208,9 +206,9 @@ func (g *s3BucketGenerator) buildBucketResources(objects map[string]client.Objec
 		TypeMeta:   metav1.TypeMeta{APIVersion: "s3.aws.m.upbound.io/v1beta1", Kind: "BucketPublicAccessBlock"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: s3v1beta1.BucketPublicAccessBlockSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: s3v1beta1.BucketPublicAccessBlockParameters{
-				BucketRef:             &xpv2v1.NamespacedReference{Name: g.bucketName},
+				BucketRef:             &xpv2.NamespacedReference{Name: g.bucketName},
 				BlockPublicAcls:       base.BoolPtr(true),
 				BlockPublicPolicy:     base.BoolPtr(true),
 				IgnorePublicAcls:      base.BoolPtr(true),
@@ -232,9 +230,9 @@ func (g *s3BucketGenerator) buildBucketResources(objects map[string]client.Objec
 		TypeMeta:   metav1.TypeMeta{APIVersion: "s3.aws.m.upbound.io/v1beta1", Kind: "BucketServerSideEncryptionConfiguration"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: s3v1beta1.BucketServerSideEncryptionConfigurationSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: s3v1beta1.BucketServerSideEncryptionConfigurationParameters{
-				BucketRef: &xpv2v1.NamespacedReference{Name: g.bucketName},
+				BucketRef: &xpv2.NamespacedReference{Name: g.bucketName},
 				Region:    &g.region,
 				Rule: []s3v1beta1.BucketServerSideEncryptionConfigurationRuleParameters{
 					{
@@ -256,9 +254,9 @@ func (g *s3BucketGenerator) buildBucketResources(objects map[string]client.Objec
 		TypeMeta:   metav1.TypeMeta{APIVersion: "s3.aws.m.upbound.io/v1beta1", Kind: "BucketVersioning"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: s3v1beta1.BucketVersioningSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: s3v1beta1.BucketVersioningParameters{
-				BucketRef: &xpv2v1.NamespacedReference{Name: g.bucketName},
+				BucketRef: &xpv2.NamespacedReference{Name: g.bucketName},
 				Region:    &g.region,
 				VersioningConfiguration: &s3v1beta1.VersioningConfigurationParameters{
 					Status: &versioningStatus,
@@ -272,9 +270,9 @@ func (g *s3BucketGenerator) buildBucketResources(objects map[string]client.Objec
 		TypeMeta:   metav1.TypeMeta{APIVersion: "s3.aws.m.upbound.io/v1beta1", Kind: "BucketOwnershipControls"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: s3v1beta1.BucketOwnershipControlsSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: s3v1beta1.BucketOwnershipControlsParameters{
-				BucketRef: &xpv2v1.NamespacedReference{Name: g.bucketName},
+				BucketRef: &xpv2.NamespacedReference{Name: g.bucketName},
 				Region:    &g.region,
 				Rule: &s3v1beta1.BucketOwnershipControlsRuleParameters{
 					ObjectOwnership: base.StringPtr("BucketOwnerEnforced"),
@@ -292,7 +290,7 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "User"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.UserSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: iamv1beta1.UserParameters{
 				Tags: tags,
 			},
@@ -305,7 +303,7 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "Policy"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.PolicySpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: iamv1beta1.PolicyParameters{
 				Policy: &policyDoc,
 				Tags:   tags,
@@ -318,10 +316,10 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "UserPolicyAttachment"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.UserPolicyAttachmentSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: iamv1beta1.UserPolicyAttachmentParameters{
-				PolicyArnRef: &xpv2v1.NamespacedReference{Name: g.bucketName},
-				UserRef:      &xpv2v1.NamespacedReference{Name: g.bucketName},
+				PolicyArnRef: &xpv2.NamespacedReference{Name: g.bucketName},
+				UserRef:      &xpv2.NamespacedReference{Name: g.bucketName},
 			},
 		},
 	}
@@ -331,12 +329,12 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "AccessKey"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.AccessKeySpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference:          g.providerConfigRef(),
-				WriteConnectionSecretToReference: &xpv2v1.LocalSecretReference{Name: g.bucketName + "-access-key"},
+				WriteConnectionSecretToReference: &xpv2.LocalSecretReference{Name: g.bucketName + "-access-key"},
 			},
 			ForProvider: iamv1beta1.AccessKeyParameters{
-				UserRef: &xpv2v1.NamespacedReference{Name: g.bucketName},
+				UserRef: &xpv2.NamespacedReference{Name: g.bucketName},
 			},
 		},
 	}
@@ -347,7 +345,7 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "Role"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.RoleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: iamv1beta1.RoleParameters{
 				AssumeRolePolicy: &assumeRolePolicy,
 				Tags:             tags,
@@ -361,10 +359,10 @@ func (g *s3BucketGenerator) buildIAMResources(objects map[string]client.Object) 
 		TypeMeta:   metav1.TypeMeta{APIVersion: "iam.aws.m.upbound.io/v1beta1", Kind: "RolePolicyAttachment"},
 		ObjectMeta: metav1.ObjectMeta{Name: g.bucketName},
 		Spec: iamv1beta1.RolePolicyAttachmentSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: iamv1beta1.RolePolicyAttachmentParameters{
 				PolicyArn: &policyArn,
-				RoleRef:   &xpv2v1.NamespacedReference{Name: g.bucketName},
+				RoleRef:   &xpv2.NamespacedReference{Name: g.bucketName},
 			},
 		},
 	}
@@ -394,7 +392,7 @@ func (g *s3BucketGenerator) buildSecretsManagerResources(objects map[string]clie
 		TypeMeta:   metav1.TypeMeta{APIVersion: "secretsmanager.aws.m.upbound.io/v1beta1", Kind: "Secret"},
 		ObjectMeta: metav1.ObjectMeta{Name: secretName},
 		Spec: smv1beta1.SecretSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider:         smSecretParams,
 		},
 	}
@@ -404,12 +402,12 @@ func (g *s3BucketGenerator) buildSecretsManagerResources(objects map[string]clie
 		TypeMeta:   metav1.TypeMeta{APIVersion: "secretsmanager.aws.m.upbound.io/v1beta1", Kind: "SecretVersion"},
 		ObjectMeta: metav1.ObjectMeta{Name: secretName},
 		Spec: smv1beta1.SecretVersionSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{ProviderConfigReference: g.providerConfigRef()},
 			ForProvider: smv1beta1.SecretVersionParameters{
 				Region:      &g.region,
-				SecretIDRef: &xpv2v1.NamespacedReference{Name: secretName},
-				SecretStringSecretRef: &xpv2v1.LocalSecretKeySelector{
-					LocalSecretReference: xpv2v1.LocalSecretReference{Name: secretName},
+				SecretIDRef: &xpv2.NamespacedReference{Name: secretName},
+				SecretStringSecretRef: &xpv2.LocalSecretKeySelector{
+					LocalSecretReference: xpv2.LocalSecretReference{Name: secretName},
 					Key:                  "credentials.json",
 				},
 			},

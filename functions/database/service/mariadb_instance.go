@@ -6,9 +6,7 @@ import (
 	"time"
 
 	mysqlv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/mysql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -68,7 +66,7 @@ func (g *rdsInstanceGenerator) buildMariaDBRDSInstance() client.Object {
 	availabilityZone := g.resolveAvailabilityZone()
 	kmsDataKeyRef, kmsConfigKeyRef := g.kmsRefs()
 
-	vpcSecurityGroupIDRef := []xpv2v1.NamespacedReference{{Name: sgName}}
+	vpcSecurityGroupIDRef := []xpv2.NamespacedReference{{Name: sgName}}
 
 	backupRetentionPeriod := g.mariaDBInstance.Spec.BackupRetentionPeriod
 	if backupRetentionPeriod == nil {
@@ -87,8 +85,8 @@ func (g *rdsInstanceGenerator) buildMariaDBRDSInstance() client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "Instance", APIVersion: rdsApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: rdsInstanceName, Namespace: g.mariaDBInstance.Namespace},
 		Spec: rdsmv1beta1.InstanceSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: rdsmv1beta1.InstanceParameters{
 				AllocatedStorage:            &g.mariaDBInstance.Spec.AllocatedStorage,
@@ -98,7 +96,7 @@ func (g *rdsInstanceGenerator) buildMariaDBRDSInstance() client.Object {
 				AvailabilityZone:            availabilityZone,
 				BackupRetentionPeriod:       backupRetentionPeriod,
 				DBName:                      new("mariadb"),
-				DBSubnetGroupNameRef:        &xpv2v1.NamespacedReference{Name: g.subnetGroup.Name, Namespace: g.subnetGroup.Namespace},
+				DBSubnetGroupNameRef:        &xpv2.NamespacedReference{Name: g.subnetGroup.Name, Namespace: g.subnetGroup.Namespace},
 				DeletionProtection:          &g.mariaDBInstance.Spec.DeletionProtection,
 				Engine:                      new("mariadb"),
 				EngineVersion:               g.mariaDBInstance.Spec.EngineVersion,
@@ -147,7 +145,7 @@ func (g *rdsInstanceGenerator) buildMariaDBRDSInstance() client.Object {
 		rdsInstance.Spec.ForProvider.SnapshotIdentifier = &g.mariaDBInstance.Spec.SnapshotIdentifier
 	}
 
-	rdsInstance.SetManagementPolicies(xpv2v1.ManagementPolicies{"*"})
+	rdsInstance.SetManagementPolicies(xpv2.ManagementPolicies{"*"})
 
 	return rdsInstance
 }
@@ -161,7 +159,7 @@ func (g *rdsInstanceGenerator) buildMariaDBSqlProviderConfig() client.Object {
 		Spec: mysqlv1alpha1.ProviderConfigSpec{
 			Credentials: mysqlv1alpha1.ProviderCredentials{
 				Source: "MySQLConnectionSecret",
-				ConnectionSecretRef: xpv2v1.LocalSecretReference{
+				ConnectionSecretRef: xpv2.LocalSecretReference{
 					Name: secretName,
 				},
 			},

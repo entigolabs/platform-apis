@@ -10,9 +10,7 @@ import (
 
 	aclmv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/namespaced/acl/v1alpha1"
 	kafkacommon "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis"
@@ -217,14 +215,14 @@ func (g *kafkaUserGenerator) buildAWSSecret(clusterName, username string) client
 			},
 		},
 		Spec: smv1beta1.SecretSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: smv1beta1.SecretParameters{
 				Name:                 &secretName,
 				Description:          &description,
 				Region:               &g.msk.Status.Region,
-				KMSKeyIDRef:          &xpv2v1.NamespacedReference{Name: g.kmsConfigKey.Name, Namespace: g.kmsConfigKey.Namespace},
+				KMSKeyIDRef:          &xpv2.NamespacedReference{Name: g.kmsConfigKey.Name, Namespace: g.kmsConfigKey.Namespace},
 				RecoveryWindowInDays: &recoveryWindow,
 				Tags:                 tags,
 			},
@@ -244,20 +242,20 @@ func (g *kafkaUserGenerator) buildSecretVersion(clusterName, username string) cl
 			},
 		},
 		Spec: smv1beta1.SecretVersionSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
-				ManagementPolicies:      xpv2v1.ManagementPolicies{"Observe", "Create", "Delete"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+				ManagementPolicies:      xpv2.ManagementPolicies{"Observe", "Create", "Delete"},
 			},
 			ForProvider: smv1beta1.SecretVersionParameters{
 				Region: &g.msk.Status.Region,
-				SecretIDSelector: &xpv2v1.NamespacedSelector{
+				SecretIDSelector: &xpv2.NamespacedSelector{
 					MatchLabels: map[string]string{
 						"msk-cluster": clusterName,
 						"kafka-user":  username,
 					},
 				},
-				SecretStringSecretRef: &xpv2v1.LocalSecretKeySelector{
-					LocalSecretReference: xpv2v1.LocalSecretReference{Name: clusterName + "-" + username + "-k8s"},
+				SecretStringSecretRef: &xpv2.LocalSecretKeySelector{
+					LocalSecretReference: xpv2.LocalSecretReference{Name: clusterName + "-" + username + "-k8s"},
 					Key:                  "secretString",
 				},
 			},
@@ -279,12 +277,12 @@ func (g *kafkaUserGenerator) buildSecretPolicy(clusterName, username string) cli
 			},
 		},
 		Spec: smv1beta1.SecretPolicySpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: smv1beta1.SecretPolicyParameters{
 				Region: &g.msk.Status.Region,
-				SecretArnSelector: &xpv2v1.NamespacedSelector{
+				SecretArnSelector: &xpv2.NamespacedSelector{
 					MatchLabels: map[string]string{
 						"msk-cluster": clusterName,
 						"kafka-user":  username,
@@ -304,13 +302,13 @@ func (g *kafkaUserGenerator) buildScramAssociation(clusterName, username string)
 			Namespace: g.user.Namespace,
 		},
 		Spec: kafkamv1beta1.SingleScramSecretAssociationSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: kafkamv1beta1.SingleScramSecretAssociationParameters{
 				Region:     &g.msk.Status.Region,
 				ClusterArn: &g.msk.Status.ARN,
-				SecretArnRef: &xpv2v1.NamespacedReference{
+				SecretArnRef: &xpv2.NamespacedReference{
 					Name:      clusterName + "-" + username,
 					Namespace: g.user.Namespace,
 				},
@@ -327,8 +325,8 @@ func (g *kafkaUserGenerator) buildConsumerGroupACL(username, group string) clien
 			Namespace: g.user.Namespace,
 		},
 		Spec: aclmv1alpha1.AccessControlListSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.msk.Status.ProviderConfig, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.msk.Status.ProviderConfig, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: kafkacommon.AccessControlListParameters{
 				ResourceType:              "Group",
@@ -351,8 +349,8 @@ func (g *kafkaUserGenerator) buildTopicACL(username, topic, operation string) cl
 			Namespace: g.user.Namespace,
 		},
 		Spec: aclmv1alpha1.AccessControlListSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.msk.Status.ProviderConfig, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.msk.Status.ProviderConfig, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: kafkacommon.AccessControlListParameters{
 				ResourceType:              "Topic",

@@ -7,10 +7,8 @@ import (
 	"strings"
 	"time"
 
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
@@ -399,12 +397,12 @@ func (g *rdsInstanceGenerator) buildSecurityGroup() map[string]client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroup", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: sgName, Namespace: g.common.namespace},
 		Spec: ec2mv1beta1.SecurityGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupParameters_2{
 				Region:      region,
-				VPCIDRef:    &xpv2v1.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
+				VPCIDRef:    &xpv2.NamespacedReference{Name: g.vpc.Name, Namespace: g.vpc.Namespace},
 				Description: &description,
 				Tags:        map[string]*string{"Name": &sgName},
 			},
@@ -419,12 +417,12 @@ func (g *rdsInstanceGenerator) buildSecurityGroup() map[string]client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: g.common.namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("ingress"),
 				FromPort:           &ingressPort,
 				ToPort:             &ingressPort,
@@ -442,12 +440,12 @@ func (g *rdsInstanceGenerator) buildSecurityGroup() map[string]client.Object {
 		TypeMeta:   metav1.TypeMeta{Kind: "SecurityGroupRule", APIVersion: ec2ApiVersion},
 		ObjectMeta: metav1.ObjectMeta{Name: egressName, Namespace: g.common.namespace},
 		Spec: ec2mv1beta1.SecurityGroupRuleSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: ec2mv1beta1.SecurityGroupRuleParameters_2{
 				Region:             region,
-				SecurityGroupIDRef: &xpv2v1.NamespacedReference{Name: sgName},
+				SecurityGroupIDRef: &xpv2.NamespacedReference{Name: sgName},
 				Type:               new("egress"),
 				FromPort:           &egressPort,
 				ToPort:             &egressPort,
@@ -489,8 +487,8 @@ func (g *rdsInstanceGenerator) buildParameterGroup(family string) map[string]cli
 		TypeMeta:   metav1.TypeMeta{APIVersion: rdsApiVersion, Kind: "ParameterGroup"},
 		ObjectMeta: metav1.ObjectMeta{Name: pgName},
 		Spec: rdsmv1beta1.ParameterGroupSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: g.env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 			ForProvider: rdsmv1beta1.ParameterGroupParameters{
 				Region:      region,
@@ -707,12 +705,12 @@ func GetResourceReadyStatus(observed *composed.Unstructured) resource.Ready {
 // kmsRefs returns references to the environment's KMS keys, or nil where the environment
 // has no KMS module. A nil reference omits the field, leaving RDS to encrypt the instance
 // under aws/rds and its master-user secret under aws/secretsmanager.
-func (g *rdsInstanceGenerator) kmsRefs() (dataRef, configRef *xpv2v1.NamespacedReference) {
+func (g *rdsInstanceGenerator) kmsRefs() (dataRef, configRef *xpv2.NamespacedReference) {
 	if g.kmsDataKey.Name != "" {
-		dataRef = &xpv2v1.NamespacedReference{Name: g.kmsDataKey.Name, Namespace: g.kmsDataKey.Namespace}
+		dataRef = &xpv2.NamespacedReference{Name: g.kmsDataKey.Name, Namespace: g.kmsDataKey.Namespace}
 	}
 	if g.kmsConfigKey.Name != "" {
-		configRef = &xpv2v1.NamespacedReference{Name: g.kmsConfigKey.Name, Namespace: g.kmsConfigKey.Namespace}
+		configRef = &xpv2.NamespacedReference{Name: g.kmsConfigKey.Name, Namespace: g.kmsConfigKey.Namespace}
 	}
 	return dataRef, configRef
 }

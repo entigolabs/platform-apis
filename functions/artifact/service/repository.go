@@ -8,8 +8,7 @@ import (
 	"path"
 	"strings"
 
-	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis"
@@ -127,7 +126,7 @@ func GenerateRepositoryObject(repository v1alpha1.Repository, required map[strin
 				EncryptionConfiguration: []v1beta1.EncryptionConfigurationParameters{encryption},
 				ForceDelete:             &forceDelete,
 			},
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 		},
@@ -202,7 +201,7 @@ func newLifecyclePolicy(repository v1alpha1.Repository, env apis.Environment, re
 				Repository: &repoName,
 				Policy:     &policy,
 			},
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
 				ProviderConfigReference: &xpv2.ProviderConfigReference{Name: env.AWSProvider, Kind: "ClusterProviderConfig"},
 			},
 		},

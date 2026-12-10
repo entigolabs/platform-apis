@@ -6,9 +6,8 @@ import (
 	"fmt"
 
 	postgresv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/postgresql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
-	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	protectionv1beta1 "github.com/crossplane/crossplane/apis/v2/protection/v1beta1"
 	fnv1 "github.com/crossplane/function-sdk-go/proto/v1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
@@ -41,7 +40,7 @@ const (
 type pgParent struct {
 	// name is the parent's name, which joins the default connection Secret name.
 	name           string
-	providerConfig xpvcommon.ProviderConfigReference
+	providerConfig xpv2.ProviderConfigReference
 	// adminUser is the server's admin role, granted each database's owner.
 	adminUser string
 	// restored reports a server restored from a backup, whose roles keep their old passwords.
@@ -98,24 +97,24 @@ func usageByResource(namespace, usageName, ofAPIVersion, ofKind, ofName, byKind,
 func instanceParent(instance v1alpha1.PostgreSQLInstance, name string) pgParent {
 	return pgParent{
 		name:           name,
-		providerConfig: xpvcommon.ProviderConfigReference{Kind: "ProviderConfig", Name: name + "-providerconfig"},
+		providerConfig: xpv2.ProviderConfigReference{Kind: "ProviderConfig", Name: name + "-providerconfig"},
 		adminUser:      "dbadmin",
 		restored:       instance.Spec.SnapshotIdentifier != "",
 		protection: func(namespace, usageName, byKind, byName string) client.Object {
-			return &xpv1beta1.Usage{
+			return &protectionv1beta1.Usage{
 				TypeMeta:   metav1.TypeMeta{Kind: "Usage", APIVersion: crossplaneProtectionApiVersion},
 				ObjectMeta: metav1.ObjectMeta{Name: usageName, Namespace: namespace},
-				Spec: xpv1beta1.UsageSpec{
+				Spec: protectionv1beta1.UsageSpec{
 					ReplayDeletion: new(true),
-					Of: xpv1beta1.Resource{
+					Of: protectionv1beta1.NamespacedResource{
 						Kind:        "PostgreSQLInstance",
 						APIVersion:  "database.entigo.com/v1alpha1",
-						ResourceRef: &xpv1beta1.ResourceRef{Name: name},
+						ResourceRef: &protectionv1beta1.NamespacedResourceRef{Name: name},
 					},
-					By: &xpv1beta1.Resource{
+					By: &protectionv1beta1.Resource{
 						Kind:        byKind,
 						APIVersion:  pgSqlApiVersion,
-						ResourceRef: &xpv1beta1.ResourceRef{Name: byName},
+						ResourceRef: &protectionv1beta1.ResourceRef{Name: byName},
 					},
 				},
 			}
@@ -194,7 +193,7 @@ func clusterParent(ref v1alpha2.ClusterRef, namespace, prefix, objName string, r
 		Spec: postgresv1alpha1.ProviderConfigSpec{
 			Credentials: postgresv1alpha1.ProviderCredentials{
 				Source:              "PostgreSQLConnectionSecret",
-				ConnectionSecretRef: xpv1.LocalSecretReference{Name: secretRef},
+				ConnectionSecretRef: xpv2.LocalSecretReference{Name: secretRef},
 			},
 			SSLMode: new("require"),
 		},
@@ -205,7 +204,7 @@ func clusterParent(ref v1alpha2.ClusterRef, namespace, prefix, objName string, r
 	}
 	return pgParent{
 		name:            ref.Name,
-		providerConfig:  xpvcommon.ProviderConfigReference{Kind: "ProviderConfig", Name: pcName},
+		providerConfig:  xpv2.ProviderConfigReference{Kind: "ProviderConfig", Name: pcName},
 		adminUser:       string(admin.Data["username"]),
 		restored:        cluster.Spec.Restore != nil,
 		labels:          map[string]string{ClusterLabel: ClusterLabelValue(clusterNS, ref.Name)},

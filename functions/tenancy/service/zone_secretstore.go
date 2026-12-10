@@ -7,7 +7,7 @@ import (
 	"maps"
 	"strings"
 
-	v1 "github.com/crossplane/crossplane-runtime/v2/apis/common/v1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/entigolabs/function-base/base"
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
@@ -105,15 +105,15 @@ func (g awsZoneGenerator) getSecretStoreRolePolicy(roleName, policy string) *iam
 			Annotations: g.zoneAnnotations,
 		},
 		Spec: iamv1beta1.RolePolicySpec{
-			ResourceSpec: v1.ResourceSpec{
-				ManagementPolicies: []v1.ManagementAction{v1.ManagementActionAll},
-				ProviderConfigReference: &v1.Reference{
+			ClusterManagedResourceSpec: xpv2.ClusterManagedResourceSpec{
+				ManagementPolicies: []xpv2.ManagementAction{xpv2.ManagementActionAll},
+				ProviderConfigReference: &xpv2.Reference{
 					Name: g.env.AWSProvider,
 				},
 			},
 			ForProvider: iamv1beta1.RolePolicyParameters{
 				Policy:  base.StringPtr(policy),
-				RoleRef: &v1.Reference{Name: roleName},
+				RoleRef: &xpv2.Reference{Name: roleName},
 			},
 		},
 	}
