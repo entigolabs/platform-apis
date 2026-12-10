@@ -56,7 +56,7 @@ spec:
       resources: ["postgresqlclusters"]
   validations:
   - expression: "!has(object.spec.className)"
-    message: "className is not available yet: PostgreSQLCluster runs without a class"
+    message: "className is not available yet"
     reason: Forbidden
   - expression: "!has(object.spec.parametersRefs)"
     message: "parametersRefs is not available yet"
@@ -71,12 +71,12 @@ spec:
   - expression: |-
       has(object.spec.version) || (has(object.spec.observe) && object.spec.observe)
       || (oldObject != null && !has(oldObject.spec.version))
-    message: "version is required: a cluster without a class sets it"
+    message: "version is required"
     reason: Invalid
   - expression: |-
       (has(object.spec.storage) && has(object.spec.storage.sizeGB)) || (has(object.spec.observe) && object.spec.observe)
       || (oldObject != null && !(has(oldObject.spec.storage) && has(oldObject.spec.storage.sizeGB)))
-    message: "storage.sizeGB is required: a cluster without a class sets it"
+    message: "storage.sizeGB is required"
     reason: Invalid
   # An entry's object, named by ref, is checked when the cluster is composed.
   - expression: |-
