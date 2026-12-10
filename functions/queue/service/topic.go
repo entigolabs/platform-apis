@@ -3,8 +3,7 @@ package service
 import (
 	"fmt"
 
-	common2 "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2v2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -46,8 +45,8 @@ func GenerateTopicObjects(
 			Namespace: topic.Namespace,
 		},
 		Spec: kafkav1alpha1.TopicSpec{
-			ManagedResourceSpec: xpv2v2.ManagedResourceSpec{
-				ProviderConfigReference: &common2.ProviderConfigReference{
+			ManagedResourceSpec: xpv2.ManagedResourceSpec{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{
 					Name: msk.Status.ProviderConfig,
 					Kind: "ClusterProviderConfig",
 				},

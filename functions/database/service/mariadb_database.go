@@ -4,9 +4,8 @@ import (
 	"fmt"
 
 	mysqlv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/mysql/v1alpha1"
-	xpvcommon "github.com/crossplane/crossplane-runtime/v2/apis/common"
-	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
-	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	protectionv1beta1 "github.com/crossplane/crossplane/apis/v2/protection/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -87,7 +86,7 @@ func (g *mariaDBDatabaseGenerator) buildDatabase() client.Object {
 		},
 		Spec: mysqlv1alpha1.DatabaseSpec{
 			ManagedResourceSpec: xpv2.ManagedResourceSpec{
-				ProviderConfigReference: &xpvcommon.ProviderConfigReference{
+				ProviderConfigReference: &xpv2.ProviderConfigReference{
 					Kind: "ProviderConfig",
 					Name: g.providerConfigName,
 				},
@@ -102,23 +101,23 @@ func (g *mariaDBDatabaseGenerator) buildDatabase() client.Object {
 }
 
 func (g *mariaDBDatabaseGenerator) buildInstanceProtection() client.Object {
-	usage := &xpv1beta1.Usage{
+	usage := &protectionv1beta1.Usage{
 		TypeMeta: metav1.TypeMeta{Kind: "Usage", APIVersion: crossplaneProtectionApiVersion},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "database-" + g.mariaDBDatabase.Name + "-instance-protection",
 			Namespace: g.mariaDBDatabase.Namespace,
 		},
-		Spec: xpv1beta1.UsageSpec{
+		Spec: protectionv1beta1.UsageSpec{
 			ReplayDeletion: new(true),
-			Of: xpv1beta1.Resource{
+			Of: protectionv1beta1.NamespacedResource{
 				Kind:        "MariaDBInstance",
 				APIVersion:  "database.entigo.com/v1alpha1",
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.mariaDBDatabase.Spec.InstanceRef.Name},
+				ResourceRef: &protectionv1beta1.NamespacedResourceRef{Name: g.mariaDBDatabase.Spec.InstanceRef.Name},
 			},
-			By: &xpv1beta1.Resource{
+			By: &protectionv1beta1.Resource{
 				Kind:        "Database",
 				APIVersion:  mySqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.mariaDBDatabase.Name},
+				ResourceRef: &protectionv1beta1.ResourceRef{Name: g.mariaDBDatabase.Name},
 			},
 		},
 	}

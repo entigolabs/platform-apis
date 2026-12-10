@@ -35,7 +35,7 @@ on:
         default: ''
 
 env:
-  GO_VERSION: '1.25'
+  GO_VERSION: '1.27'
   DOCKER_BUILDX_VERSION: 'v0.26.1'
 
 jobs:

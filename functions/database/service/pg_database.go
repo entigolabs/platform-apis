@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	postgresv1alpha1 "github.com/crossplane-contrib/provider-sql/apis/namespaced/postgresql/v1alpha1"
-	xpv2 "github.com/crossplane/crossplane-runtime/v2/apis/common/v2"
-	xpv1beta1 "github.com/crossplane/crossplane/apis/apiextensions/v1beta1"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	protectionv1beta1 "github.com/crossplane/crossplane/apis/v2/protection/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -213,23 +213,23 @@ func (g *pgDatabaseGenerator) buildExtensions() map[string]client.Object {
 func (g *pgDatabaseGenerator) buildGrantUsage() map[string]client.Object {
 	replayDeletion := true
 	grantName := g.pgDatabase.Name + "-grant-owner-to-dbadmin"
-	usage := &xpv1beta1.Usage{
+	usage := &protectionv1beta1.Usage{
 		TypeMeta: metav1.TypeMeta{Kind: "Usage", APIVersion: crossplaneProtectionApiVersion},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      g.pgDatabase.Name + "-grant-usage",
 			Namespace: g.pgDatabase.Namespace,
 		},
-		Spec: xpv1beta1.UsageSpec{
+		Spec: protectionv1beta1.UsageSpec{
 			ReplayDeletion: &replayDeletion,
-			Of: xpv1beta1.Resource{
+			Of: protectionv1beta1.NamespacedResource{
 				Kind:        "Grant",
 				APIVersion:  pgSqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{Name: grantName},
+				ResourceRef: &protectionv1beta1.NamespacedResourceRef{Name: grantName},
 			},
-			By: &xpv1beta1.Resource{
+			By: &protectionv1beta1.Resource{
 				Kind:        "Database",
 				APIVersion:  pgSqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.pgDatabase.Name},
+				ResourceRef: &protectionv1beta1.ResourceRef{Name: g.pgDatabase.Name},
 			},
 		},
 	}
@@ -238,23 +238,23 @@ func (g *pgDatabaseGenerator) buildGrantUsage() map[string]client.Object {
 
 func (g *pgDatabaseGenerator) buildOwnerProtection() map[string]client.Object {
 	replayDeletion := true
-	usage := &xpv1beta1.Usage{
+	usage := &protectionv1beta1.Usage{
 		TypeMeta: metav1.TypeMeta{Kind: "Usage", APIVersion: crossplaneProtectionApiVersion},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      g.pgDatabase.Name + "-owner-protection",
 			Namespace: g.pgDatabase.Namespace,
 		},
-		Spec: xpv1beta1.UsageSpec{
+		Spec: protectionv1beta1.UsageSpec{
 			ReplayDeletion: &replayDeletion,
-			Of: xpv1beta1.Resource{
+			Of: protectionv1beta1.NamespacedResource{
 				Kind:        "PostgreSQLUser",
 				APIVersion:  g.ownerAPIVersion(),
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.ownerRole.Name},
+				ResourceRef: &protectionv1beta1.NamespacedResourceRef{Name: g.ownerRole.Name},
 			},
-			By: &xpv1beta1.Resource{
+			By: &protectionv1beta1.Resource{
 				Kind:        "Database",
 				APIVersion:  pgSqlApiVersion,
-				ResourceRef: &xpv1beta1.ResourceRef{Name: g.pgDatabase.Name},
+				ResourceRef: &protectionv1beta1.ResourceRef{Name: g.pgDatabase.Name},
 			},
 		},
 	}
