@@ -528,6 +528,9 @@ rules:
 - apiGroups: ["queue.entigo.com"]
   resources: ["topics", "kafkausers"]
   verbs: ["get", "list", "watch"]
+- apiGroups: ["aws.m.upbound.io", "oci.m.upbound.io", "postgresql.sql.m.crossplane.io", "mysql.sql.m.crossplane.io", "kafka.m.crossplane.io"]
+  resources: ["providerconfigusages"]
+  verbs: ["get", "list", "watch"]
 {{- if .Values.authz.enabled }}
 - apiGroups: ["authorization.k8s.io"]
   resources: ["subjectaccessreviews"]
@@ -1201,7 +1204,23 @@ spec:
   {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "queue.entigo.com"    "version" "v1alpha1" "resource" "topics"              "kind" "Topic") }}
   {{- $deletionProtectedResources = append $deletionProtectedResources (dict "group" "queue.entigo.com"    "version" "v1alpha1" "resource" "kafkausers"          "kind" "KafkaUser") }}
 {{- end }}
-{{- if $deletionProtectedResources }}
+{{- $providerConfigUsages := list }}
+{{- if eq .Values.global.cloudProvider "aws" }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "aws.m.upbound.io"               "version" "v1beta1"  "name" "aws") }}
+{{- end }}
+{{- if eq .Values.global.cloudProvider "oracle" }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "oci.m.upbound.io"               "version" "v1beta1"  "name" "oci") }}
+{{- end }}
+{{- if or .Values.postgresql.install .Values.postgresqlcluster.install }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "postgresql.sql.m.crossplane.io" "version" "v1alpha1" "name" "postgresql") }}
+{{- end }}
+{{- if .Values.mariadb.install }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "mysql.sql.m.crossplane.io"      "version" "v1alpha1" "name" "mysql") }}
+{{- end }}
+{{- if .Values.kafka.install }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "kafka.m.crossplane.io"          "version" "v1alpha1" "name" "kafka") }}
+{{- end }}
+{{- if or $deletionProtectedResources $providerConfigUsages }}
 ---
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
@@ -1236,12 +1255,25 @@ spec:
       expression: >-
         resource.List("{{ $r.group }}/{{ $r.version }}", "{{ $r.resource }}", variables.namespace).items.orValue([])
     {{- end }}
+    {{- range $u := $providerConfigUsages }}
+    - name: {{ $u.name }}ProviderConfigUsages
+      expression: >-
+        resource.List("{{ $u.group }}/{{ $u.version }}", "providerconfigusages", variables.namespace).items.orValue([])
+    {{- end }}
   validations:
     {{- range $r := $deletionProtectedResources }}
     - expression: variables.{{ $r.resource }}.size() == 0
       messageExpression: >-
         "Cannot delete namespace '" + variables.namespace + "': protected {{ $r.kind }} objects still exist - " +
         variables.{{ $r.resource }}.map(o, o.metadata.name).join(", ")
+    {{- end }}
+    {{- /* a managed resource keeps its ProviderConfigUsage until it is gone, and cannot finish
+    deleting once its namespace is terminating */}}
+    {{- range $u := $providerConfigUsages }}
+    - expression: variables.{{ $u.name }}ProviderConfigUsages.size() == 0
+      messageExpression: >-
+        "Cannot delete namespace '" + variables.namespace + "': cloud resources still exist - " +
+        variables.{{ $u.name }}ProviderConfigUsages.map(o, o.resourceRef.kind + "/" + o.resourceRef.name).join(", ")
     {{- end }}
 {{- end }}
 
