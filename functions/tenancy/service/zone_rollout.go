@@ -195,7 +195,7 @@ func (g *rolloutGate) release(i int) bool {
 
 func (r nodePoolRollout) isApplied(desired, observed *unstructured.Unstructured) bool {
 	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath) &&
-		!(r.removals && fieldsRemoved(desired, observed, r.fields, forProviderPath, forProviderPath))
+		(!r.removals || !fieldsRemoved(desired, observed, r.fields, forProviderPath, forProviderPath))
 }
 
 func (r nodePoolRollout) hold(desired, observed *unstructured.Unstructured) {
