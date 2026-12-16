@@ -22,6 +22,9 @@ const (
 	// AKS adds this taint and label to every Spot node
 	azureSpotTaintKey   = "kubernetes.azure.com/scalesetpriority"
 	azureSpotTaintValue = "spot"
+
+	// the AKS default
+	azureNodePoolMaxSurge = "10%"
 )
 
 type azureZoneGenerator struct {
@@ -147,6 +150,10 @@ func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool) (*unstructured.Unstr
 		// declared as AKS sets them, so the pool doesn't drift from its spec
 		labels[azureSpotTaintKey] = azureSpotTaintValue
 		taints = append(taints, fmt.Sprintf("%s=%s:NoSchedule", azureSpotTaintKey, azureSpotTaintValue))
+	} else {
+		// AKS sets it on every pool but a Spot one, which can't have it. Left out of the spec, the
+		// provider removes it on every reconcile, and each update undoes the autoscaler's scale-up.
+		forProvider["upgradeSettings"] = map[string]any{"maxSurge": azureNodePoolMaxSurge}
 	}
 	forProvider["nodeLabels"] = toAnyMap(labels)
 	if len(taints) > 0 {

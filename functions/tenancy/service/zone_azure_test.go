@@ -154,6 +154,7 @@ func TestGetAzureNodePool(t *testing.T) {
 				"orchestratorVersion":      "1.34",
 				"vnetSubnetId":             azureSubnetID("private-0"),
 				"temporaryNameForRotation": "payr53b80372",
+				"upgradeSettings":          map[string]any{"maxSurge": "10%"},
 				"nodeLabels": map[string]any{
 					"tenancy.entigo.com/zone": "payments", "tenancy.entigo.com/zone-pool": "payments-general",
 				},
