@@ -26,6 +26,9 @@ const (
 
 	// the AKS default
 	azureNodePoolMaxSurge = "10%"
+
+	// tells a pool's Spot node pool from its regular one; pool names can't contain a dot
+	azureSpotSuffix = ".spot"
 )
 
 type azureZoneGenerator struct {
@@ -42,8 +45,17 @@ type azurePoolSpec struct {
 	maxSize float64
 }
 
-func GetAzureNodePoolKey(poolName string) string {
-	return "nodepool-" + poolName
+func GetAzureNodePoolKey(poolName string, spot bool) string {
+	return "nodepool-" + azureVariantName(poolName, spot)
+}
+
+// azureVariantName gives the Spot node pool of a pool a name of its own. AKS can't change the
+// priority of a node pool, so the two replace each other.
+func azureVariantName(name string, spot bool) string {
+	if spot {
+		return name + azureSpotSuffix
+	}
+	return name
 }
 
 func newAzureZoneGenerator(common zoneGenerator) (azureZoneGenerator, error) {
@@ -73,26 +85,89 @@ func (g azureZoneGenerator) generateNodePools() (map[string]client.Object, error
 	objs := make(map[string]client.Object)
 	var candidates []nodePoolCandidate
 	for _, pool := range g.zone.Spec.Pools {
-		np, err := g.getNodePool(pool)
+		candidate, err := g.getNodePoolCandidate(pool)
 		if err != nil {
 			return nil, err
 		}
-		if np == nil {
-			continue
+		if candidate != nil {
+			candidates = append(candidates, *candidate)
 		}
-		key := GetAzureNodePoolKey(pool.Name)
-		candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np}
-		if observed, ok := g.observed[resource.Name(key)]; ok && observed.Resource != nil {
-			candidate.observed = &observed.Resource.Unstructured
-		}
-		candidates = append(candidates, candidate)
 	}
 	nodePoolRollout{
 		log:      g.log,
 		fields:   azureNodePoolRolloutFields,
+		removals: true,
 		draining: drainingPools(g.required[ZoneNodesKey], "", nil),
 	}.apply(objs, candidates)
 	return objs, nil
+}
+
+func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolCandidate, error) {
+	spec, err := parseAzurePool(pool)
+	if err != nil {
+		return nil, err
+	}
+	if spec.maxSize < 1 {
+		return nil, nil
+	}
+	key, otherKey := GetAzureNodePoolKey(pool.Name, spec.spot), GetAzureNodePoolKey(pool.Name, !spec.spot)
+	observed, other := g.observedNodePool(key), g.observedNodePool(otherKey)
+	current := observed
+	if current == nil {
+		current = other
+	}
+	np, err := g.getNodePool(pool, spec, current)
+	if err != nil {
+		return nil, err
+	}
+	candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np, observed: observed}
+	if other == nil {
+		return &candidate, nil
+	}
+	otherSpec := spec
+	otherSpec.spot = !spec.spot
+	retained, err := g.getNodePool(pool, otherSpec, other)
+	if err != nil {
+		return nil, err
+	}
+	copyFields(retained, other, azureNodePoolRolloutFields)
+	candidate.replaced = map[string]replacedNodePool{otherKey: {retained: retained, observed: other}}
+	if observed == nil {
+		// the replacement starts with as many nodes as it takes over
+		nodeCount, _, _ := unstructured.NestedFieldNoCopy(other.Object, "status", atProviderStatusSection, "nodeCount")
+		size := min(max(float64(toInt64(nodeCount)), spec.minSize), spec.maxSize)
+		_ = unstructured.SetNestedField(np.Object, size, "spec", "initProvider", "nodeCount")
+	}
+	return &candidate, nil
+}
+
+func (g azureZoneGenerator) observedNodePool(key string) *unstructured.Unstructured {
+	if observed, ok := g.observed[resource.Name(key)]; ok && observed.Resource != nil {
+		return &observed.Resource.Unstructured
+	}
+	return nil
+}
+
+// nodePoolSubnetID keeps a pool in its subnet unless that is known to be of another type, as moving it
+// replaces its nodes. A subnet whose observer has no status yet isn't known.
+func (g azureZoneGenerator) nodePoolSubnetID(current *unstructured.Unstructured) string {
+	if current != nil {
+		id := nestedString(current.Object, "spec", forProviderSpecSection, "vnetSubnetId")
+		if id != "" && !g.hasOtherSubnetType(id) {
+			return id
+		}
+	}
+	if len(g.subnetIDs) == 0 {
+		return ""
+	}
+	return g.subnetIDs[0]
+}
+
+func (g azureZoneGenerator) hasOtherSubnetType(id string) bool {
+	return slices.ContainsFunc(g.required[SubnetsKey], func(subnet resource.Required) bool {
+		return subnet.Resource != nil && subnet.Resource.GetLabels()[subnetTypeLabel] != g.env.ComputeSubnetType &&
+			strings.EqualFold(nestedString(subnet.Resource.Object, "status", atProviderStatusSection, "id"), id)
+	})
 }
 
 func parseAzurePool(pool v1alpha1.Pool) (azurePoolSpec, error) {
@@ -105,17 +180,27 @@ func parseAzurePool(pool v1alpha1.Pool) (azurePoolSpec, error) {
 			}
 			spec.vmSize = requirement.Values[0]
 		case "zone":
+			if len(requirement.Values) == 0 {
+				return spec, fmt.Errorf("pool %s: requirement zone needs values", pool.Name)
+			}
 			spec.zones = slices.Sorted(maps.Keys(base.ToSet(requirement.Values)))
 		case "capacity-type":
-			spec.spot = requirement.Value.String() == "SPOT"
+			switch capacityType := requirement.Value.String(); capacityType {
+			case "SPOT":
+				spec.spot = true
+			case "ON_DEMAND":
+				spec.spot = false
+			default:
+				return spec, fmt.Errorf("pool %s: capacity-type must have the value SPOT or ON_DEMAND, not %q", pool.Name, capacityType)
+			}
 		case "min-size":
-			val, err := getIntOrFloat(requirement.Value)
+			val, err := getAzurePoolSize(pool.Name, requirement)
 			if err != nil {
 				return spec, err
 			}
 			spec.minSize = val
 		case "max-size":
-			val, err := getIntOrFloat(requirement.Value)
+			val, err := getAzurePoolSize(pool.Name, requirement)
 			if err != nil {
 				return spec, err
 			}
@@ -132,35 +217,51 @@ func parseAzurePool(pool v1alpha1.Pool) (azurePoolSpec, error) {
 	if spec.maxSize == -1 {
 		spec.maxSize = spec.minSize
 	}
+	if spec.maxSize >= 1 && spec.minSize > spec.maxSize {
+		return spec, fmt.Errorf("pool %s: min-size %v is greater than max-size %v", pool.Name, spec.minSize, spec.maxSize)
+	}
 	return spec, nil
 }
 
-func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool) (*unstructured.Unstructured, error) {
-	spec, err := parseAzurePool(pool)
+func getAzurePoolSize(poolName string, requirement v1alpha1.Requirement) (float64, error) {
+	if len(requirement.Values) > 0 {
+		return 0, fmt.Errorf("pool %s: requirement %s needs a value, not values", poolName, requirement.Key)
+	}
+	size, err := getIntOrFloat(requirement.Value)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("pool %s: requirement %s: %w", poolName, requirement.Key, err)
 	}
-	if spec.maxSize < 1 {
-		return nil, nil
-	}
-	if len(g.subnetIDs) == 0 {
+	return size, nil
+}
+
+// getNodePool generates the pool's node pool. current is the one whose subnet it stays in, if any.
+func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool, spec azurePoolSpec, current *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	subnetID := g.nodePoolSubnetID(current)
+	if subnetID == "" {
 		return nil, fmt.Errorf("pool %s: no %s subnets observed", pool.Name, g.env.ComputeSubnetType)
 	}
+	clusterID := nestedString(g.cluster.Object, "status", atProviderStatusSection, "id")
+	version := nestedString(g.cluster.Object, "status", atProviderStatusSection, "kubernetesVersion")
+	osSKU := nestedString(g.cluster.Object, "status", atProviderStatusSection, "defaultNodePool", "osSku")
+	if clusterID == "" || version == "" || osSKU == "" {
+		return nil, fmt.Errorf("pool %s: cluster %s has no ID, Kubernetes version or OS SKU in its status yet", pool.Name, g.cluster.GetName())
+	}
 	zonePool := g.zonePool(pool)
+	name := azureVariantName(zonePool, spec.spot)
 	labels := g.getPoolLabels(zonePool)
 	var taints []any
 	forProvider := map[string]any{
-		"kubernetesClusterId": nestedString(g.cluster.Object, "status", "atProvider", "id"),
+		"kubernetesClusterId": clusterID,
 		"mode":                "User",
 		"vmSize":              spec.vmSize,
 		"autoScalingEnabled":  true,
 		"minCount":            spec.minSize,
 		"maxCount":            spec.maxSize,
 		// AKS builds a pool without an OS SKU on Ubuntu, so the Zone's pools follow the cluster's own
-		"osSku":                    nestedString(g.cluster.Object, "status", "atProvider", "defaultNodePool", "osSku"),
-		"orchestratorVersion":      nestedString(g.cluster.Object, "status", "atProvider", "kubernetesVersion"),
-		"vnetSubnetId":             g.subnetIDs[0],
-		"temporaryNameForRotation": getAzureNodePoolRotationName(zonePool),
+		"osSku":                    osSKU,
+		"orchestratorVersion":      version,
+		"vnetSubnetId":             subnetID,
+		"temporaryNameForRotation": getAzureNodePoolRotationName(name),
 		"tags":                     g.getNodePoolTags(zonePool),
 	}
 	if len(spec.zones) > 0 {
@@ -182,7 +283,7 @@ func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool) (*unstructured.Unstr
 	if len(taints) > 0 {
 		forProvider["nodeTaints"] = taints
 	}
-	annotations := map[string]any{externalNameAnnotation: getAzureNodePoolName(zonePool)}
+	annotations := map[string]any{externalNameAnnotation: getAzureNodePoolName(name)}
 	for key, value := range g.getPoolAnnotations(zonePool) {
 		annotations[key] = value
 	}
@@ -190,7 +291,7 @@ func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool) (*unstructured.Unstr
 		"apiVersion": "containerservice.azure.m.upbound.io/v1beta1",
 		"kind":       "KubernetesClusterNodePool",
 		"metadata": map[string]any{
-			"name":        zonePool,
+			"name":        name,
 			"namespace":   g.env.AzureProvider,
 			"annotations": annotations,
 		},

@@ -96,14 +96,15 @@ func TestGenerateZoneObjectsAzure(t *testing.T) {
 			value("max-size", intstr.FromInt32(3))),
 		azurePool("off", values("instance-type", "Standard_D4s_v5"), value("max-size", intstr.FromInt32(0))),
 	)
+	zone.Spec.Namespaces = []v1alpha1.Namespace{{Name: "app"}}
 	objs, err := GenerateZoneObjects(zone, azureRequired(), nil, logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := objs[GetAzureNodePoolKey("off")]; ok {
+	if _, ok := objs[GetAzureNodePoolKey("off", false)]; ok {
 		t.Error("a pool with max-size 0 must create no node pool")
 	}
-	np, ok := objs[GetAzureNodePoolKey("general")].(*unstructured.Unstructured)
+	np, ok := objs[GetAzureNodePoolKey("general", false)].(*unstructured.Unstructured)
 	if !ok {
 		t.Fatalf("no node pool for pool general, objects: %v", keys(objs))
 	}
@@ -115,14 +116,13 @@ func TestGenerateZoneObjectsAzure(t *testing.T) {
 		t.Errorf("providerConfigRef (-want +got):\n%s", diff)
 	}
 
-	// the nodeSelector policy of every Zone namespace also tolerates the Spot taint on Azure
-	for _, obj := range objs {
-		if policy, ok := obj.(*policyv1.MutatingPolicy); ok && strings.HasSuffix(policy.Name, "-add-nodeselector") {
-			mutations := policy.Spec.Mutations
-			if len(mutations) != 2 || mutations[1].JSONPatch.Expression != spotTolerationMutation {
-				t.Errorf("policy %s has no Spot toleration mutation", policy.Name)
-			}
-		}
+	policy, ok := objs[GetMutatingPolicyKey("payments", "app")].(*unstructured.Unstructured)
+	if !ok {
+		t.Fatalf("no nodeSelector policy for namespace app, objects: %v", keys(objs))
+	}
+	mutations, _, _ := unstructured.NestedSlice(policy.Object, "spec", "mutations")
+	if len(mutations) != 2 || nestedString(mutations[1].(map[string]any), "jsonPatch", "expression") != spotTolerationMutation {
+		t.Errorf("the nodeSelector policy has no Spot toleration mutation: %v", mutations)
 	}
 }
 
@@ -136,14 +136,16 @@ func TestZoneObjectsOutsideAzureGetNoSpotToleration(t *testing.T) {
 
 func TestGetAzureNodePool(t *testing.T) {
 	tests := map[string]struct {
-		pool    v1alpha1.Pool
-		want    map[string]any
-		wantErr string
+		pool     v1alpha1.Pool
+		want     map[string]any
+		wantName string
+		wantErr  string
 	}{
 		"regular": {
 			pool: azurePool("general", values("instance-type", "Standard_D4s_v5"),
 				value("min-size", intstr.FromInt32(1)), value("max-size", intstr.FromInt32(3)),
 				value("desired-size", intstr.FromInt32(2))),
+			wantName: "paym53b80372",
 			want: map[string]any{
 				"kubernetesClusterId":      azureClusterID,
 				"mode":                     "User",
@@ -167,6 +169,7 @@ func TestGetAzureNodePool(t *testing.T) {
 		"spot in zones, max-size defaults to min-size": {
 			pool: azurePool("general", values("instance-type", "Standard_D4s_v5"), value("capacity-type", intstr.FromString("SPOT")),
 				values("zone", "3", "1", "1"), value("min-size", intstr.FromInt32(2))),
+			wantName: "paymffd1812f",
 			want: map[string]any{
 				"kubernetesClusterId":      azureClusterID,
 				"mode":                     "User",
@@ -177,7 +180,7 @@ func TestGetAzureNodePool(t *testing.T) {
 				"osSku":                    "AzureLinux",
 				"orchestratorVersion":      "1.34",
 				"vnetSubnetId":             azureSubnetID("private-0"),
-				"temporaryNameForRotation": "payr53b80372",
+				"temporaryNameForRotation": "payrffd1812f",
 				"zones":                    []any{"1", "3"},
 				"priority":                 "Spot",
 				"evictionPolicy":           "Delete",
@@ -204,6 +207,27 @@ func TestGetAzureNodePool(t *testing.T) {
 			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), value("ami-type", intstr.FromString("AL2023_x86_64"))),
 			wantErr: "pool general: requirement ami-type is not supported on Azure",
 		},
+		"capacity-type in lower case": {
+			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), value("capacity-type", intstr.FromString("spot"))),
+			wantErr: `pool general: capacity-type must have the value SPOT or ON_DEMAND, not "spot"`,
+		},
+		"capacity-type in values": {
+			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), values("capacity-type", "SPOT")),
+			wantErr: `pool general: capacity-type must have the value SPOT or ON_DEMAND, not "0"`,
+		},
+		"zone in value": {
+			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), value("zone", intstr.FromString("1"))),
+			wantErr: "pool general: requirement zone needs values",
+		},
+		"max-size in values": {
+			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), values("max-size", "5")),
+			wantErr: "pool general: requirement max-size needs a value, not values",
+		},
+		"min-size above max-size": {
+			pool: azurePool("general", values("instance-type", "Standard_D4s_v5"), value("min-size", intstr.FromInt32(5)),
+				value("max-size", intstr.FromInt32(2))),
+			wantErr: "pool general: min-size 5 is greater than max-size 2",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -211,7 +235,7 @@ func TestGetAzureNodePool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			np, err := g.getNodePool(tc.pool)
+			candidate, err := g.getNodePoolCandidate(tc.pool)
 			if tc.wantErr != "" {
 				if err == nil || err.Error() != tc.wantErr {
 					t.Fatalf("error = %v, want %q", err, tc.wantErr)
@@ -221,12 +245,18 @@ func TestGetAzureNodePool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			np := candidate.desired
 			forProvider, _, _ := unstructured.NestedMap(np.Object, "spec", "forProvider")
 			if diff := cmp.Diff(tc.want, forProvider); diff != "" {
 				t.Errorf("forProvider (-want +got):\n%s", diff)
 			}
-			if got := np.GetAnnotations()[externalNameAnnotation]; got != "paym53b80372" {
-				t.Errorf("external name = %q, want paym53b80372", got)
+			if got := np.GetAnnotations()[externalNameAnnotation]; got != tc.wantName {
+				t.Errorf("external name = %q, want %s", got, tc.wantName)
+			}
+			// "*" would let the provider fill in spec fields, which the rollout takes for removed ones
+			policies, _, _ := unstructured.NestedStringSlice(np.Object, "spec", "managementPolicies")
+			if diff := cmp.Diff([]string{"Observe", "Create", "Update", "Delete"}, policies); diff != "" {
+				t.Errorf("managementPolicies (-want +got):\n%s", diff)
 			}
 			nodeCount, _, _ := unstructured.NestedFloat64(np.Object, "spec", "initProvider", "nodeCount")
 			if nodeCount != tc.want["minCount"] {
@@ -246,7 +276,7 @@ func TestAzureNodePoolWithoutComputeSubnetFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.getNodePool(pool); err == nil || err.Error() != "pool general: no private subnets observed" {
+	if _, err := g.getNodePoolCandidate(pool); err == nil || err.Error() != "pool general: no private subnets observed" {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -351,62 +381,190 @@ func azureGenerator(zone v1alpha1.Zone) zoneGenerator {
 	}
 }
 
-func TestAzureNodePoolsRollOneAtATime(t *testing.T) {
-	const oldSize, newSize = "Standard_D2s_v6", "Standard_D4s_v6"
-	// specSize is the size the pool was last told to take, runningSize the one its nodes have
-	type observedPool struct{ specSize, runningSize string }
-	tests := map[string]struct {
-		first, second         observedPool
-		wantFirst, wantSecond string
-	}{
-		"both pools changed": {
-			first: observedPool{oldSize, oldSize}, second: observedPool{oldSize, oldSize},
-			wantFirst: newSize, wantSecond: oldSize,
-		},
-		"first pool rolling": {
-			first: observedPool{newSize, oldSize}, second: observedPool{oldSize, oldSize},
-			wantFirst: newSize, wantSecond: oldSize,
-		},
-		"first pool finished": {
-			first: observedPool{newSize, newSize}, second: observedPool{oldSize, oldSize},
-			wantFirst: newSize, wantSecond: newSize,
-		},
+// azureObserved gives the node pools of a Zone with these pools as AKS reports them once they are settled.
+func azureObserved(t *testing.T, pools ...v1alpha1.Pool) map[resource.Name]resource.ObservedComposed {
+	t.Helper()
+	observed := map[resource.Name]resource.ObservedComposed{}
+	for key, np := range azureNodePools(t, azureRequired(), nil, pools...) {
+		atProvider, _, _ := unstructured.NestedMap(np.Object, "spec", "forProvider")
+		atProvider["nodeCount"] = float64(2)
+		np.Object["status"] = map[string]any{"atProvider": atProvider, "conditions": []any{
+			map[string]any{"type": "Ready", "status": "True"},
+			map[string]any{"type": "Synced", "status": "True"},
+		}}
+		observed[resource.Name(key)] = resource.ObservedComposed{Resource: &composed.Unstructured{Unstructured: *np}}
 	}
+	return observed
+}
+
+func azureNodePools(t *testing.T, required map[string][]resource.Required, observed map[resource.Name]resource.ObservedComposed,
+	pools ...v1alpha1.Pool) map[string]*unstructured.Unstructured {
+	t.Helper()
+	objs, err := GenerateZoneObjects(azureZone(pools...), required, observed, logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodePools := map[string]*unstructured.Unstructured{}
+	for key, obj := range objs {
+		if np, ok := obj.(*unstructured.Unstructured); ok && np.GetKind() == "KubernetesClusterNodePool" {
+			nodePools[key] = np
+		}
+	}
+	return nodePools
+}
+
+func TestAzureNodePoolsRollOneAtATime(t *testing.T) {
+	before := []v1alpha1.Requirement{values("instance-type", "Standard_D2s_v6"), values("zone", "1", "2", "3")}
+	cluster := func(field []string, value string) func(map[string][]resource.Required) {
+		return func(required map[string][]resource.Required) {
+			_ = unstructured.SetNestedField(required[ClusterKey][0].Resource.Object, value, append([]string{"status", "atProvider"}, field...)...)
+		}
+	}
+	tests := map[string]struct {
+		field  string
+		after  []v1alpha1.Requirement
+		change func(map[string][]resource.Required)
+	}{
+		"VM size":            {field: "vmSize", after: []v1alpha1.Requirement{values("instance-type", "Standard_D4s_v6"), before[1]}},
+		"fewer zones":        {field: "zones", after: []v1alpha1.Requirement{before[0], values("zone", "1")}},
+		"zones removed":      {field: "zones", after: before[:1]},
+		"Kubernetes version": {field: "orchestratorVersion", after: before, change: cluster([]string{"kubernetesVersion"}, "1.35")},
+		"OS SKU":             {field: "osSku", after: before, change: cluster([]string{"defaultNodePool", "osSku"}, "Ubuntu")},
+		"subnet type": {field: "vnetSubnetId", after: before, change: func(required map[string][]resource.Required) {
+			for _, subnet := range required[SubnetsKey] {
+				labels := map[string]string{subnetTypeLabel: "private"}
+				if subnet.Resource.GetLabels()[subnetTypeLabel] == "private" {
+					labels[subnetTypeLabel] = "control"
+				}
+				subnet.Resource.SetLabels(labels)
+			}
+		}},
+	}
+	firstKey, secondKey := GetAzureNodePoolKey("first", false), GetAzureNodePoolKey("second", false)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			pool := func(name, size string) v1alpha1.Pool {
-				return azurePool(name, values("instance-type", size), values("zone", "1", "2", "3"))
+			required := azureRequired()
+			if tt.change != nil {
+				tt.change(required)
 			}
-			observed := map[resource.Name]resource.ObservedComposed{}
-			for name, state := range map[string]observedPool{"first": tt.first, "second": tt.second} {
-				objs, err := GenerateZoneObjects(azureZone(pool(name, state.specSize)), azureRequired(), nil,
-					logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				np := objs[GetAzureNodePoolKey(name)].(*unstructured.Unstructured)
-				atProvider, _, _ := unstructured.NestedMap(np.Object, "spec", "forProvider")
-				atProvider["vmSize"] = state.runningSize
-				np.Object["status"] = map[string]any{"atProvider": atProvider, "conditions": []any{
-					map[string]any{"type": "Ready", "status": "True"},
-					map[string]any{"type": "Synced", "status": "True"},
-				}}
-				observed[resource.Name(GetAzureNodePoolKey(name))] = resource.ObservedComposed{
-					Resource: &composed.Unstructured{Unstructured: *np},
-				}
+			first, second := azurePool("first", tt.after...), azurePool("second", tt.after...)
+			field := func(np *unstructured.Unstructured) any {
+				v, _, _ := unstructured.NestedFieldNoCopy(np.Object, "spec", "forProvider", tt.field)
+				return v
 			}
-			objs, err := GenerateZoneObjects(azureZone(pool("first", newSize), pool("second", newSize)), azureRequired(),
-				observed, logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
-			if err != nil {
-				t.Fatal(err)
+			observed := azureObserved(t, azurePool("first", before...), azurePool("second", before...))
+			oldValue := field(&observed[resource.Name(firstKey)].Resource.Unstructured)
+
+			pools := azureNodePools(t, required, observed, first, second)
+			newValue := field(pools[firstKey])
+			if cmp.Equal(oldValue, newValue) {
+				t.Fatalf("the first pool keeps %s %v", tt.field, oldValue)
 			}
-			for name, want := range map[string]string{"first": tt.wantFirst, "second": tt.wantSecond} {
-				np := objs[GetAzureNodePoolKey(name)].(*unstructured.Unstructured)
-				if got := nestedString(np.Object, "spec", "forProvider", "vmSize"); got != want {
-					t.Errorf("pool %s gets vmSize %s, want %s", name, got, want)
-				}
+			if got := field(pools[secondKey]); !cmp.Equal(oldValue, got) {
+				t.Errorf("both pools changed: second has %s %v", tt.field, got)
+			}
+
+			// the first pool has its new spec, and AKS still reports the old value
+			rolling := &observed[resource.Name(firstKey)].Resource.Unstructured
+			rolling.Object["spec"] = pools[firstKey].Object["spec"]
+			pools = azureNodePools(t, required, observed, first, second)
+			if got := field(pools[secondKey]); !cmp.Equal(oldValue, got) {
+				t.Errorf("second pool changed while the first is rolling: %s %v", tt.field, got)
+			}
+
+			if newValue == nil {
+				unstructured.RemoveNestedField(rolling.Object, "status", "atProvider", tt.field)
+			} else {
+				_ = unstructured.SetNestedField(rolling.Object, newValue, "status", "atProvider", tt.field)
+			}
+			pools = azureNodePools(t, required, observed, first, second)
+			if got := field(pools[secondKey]); !cmp.Equal(newValue, got) {
+				t.Errorf("second pool has %s %v after the first finished, want %v", tt.field, got, newValue)
 			}
 		})
+	}
+}
+
+func TestAzureNodePoolHeldWhileAnotherDrains(t *testing.T) {
+	size := func(size string) v1alpha1.Requirement { return values("instance-type", size) }
+	observed := azureObserved(t, azurePool("first", size("Standard_D2s_v6")), azurePool("second", size("Standard_D2s_v6")))
+	required := azureRequired()
+	required[ZoneNodesKey] = []resource.Required{{Resource: &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": "node", "labels": map[string]any{zonePoolAnnotation: "payments-first"}},
+		"spec":     map[string]any{"unschedulable": true},
+	}}}}
+	pools := azureNodePools(t, required, observed, azurePool("first", size("Standard_D2s_v6")), azurePool("second", size("Standard_D4s_v6")))
+	if got := nestedString(pools[GetAzureNodePoolKey("second", false)].Object, "spec", "forProvider", "vmSize"); got != "Standard_D2s_v6" {
+		t.Errorf("second pool changed to %s while a node of the first is drained", got)
+	}
+}
+
+func TestAzureCapacityTypeChangeReplacesNodePool(t *testing.T) {
+	pool := func(capacityType string) v1alpha1.Pool {
+		return azurePool("general", values("instance-type", "Standard_D2s_v6"), value("capacity-type", intstr.FromString(capacityType)),
+			value("min-size", intstr.FromInt32(1)), value("max-size", intstr.FromInt32(3)))
+	}
+	for name, tt := range map[string]struct{ from, to string }{
+		"to Spot": {from: "ON_DEMAND", to: "SPOT"}, "from Spot": {from: "SPOT", to: "ON_DEMAND"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			oldKey, newKey := GetAzureNodePoolKey("general", tt.from == "SPOT"), GetAzureNodePoolKey("general", tt.to == "SPOT")
+			observed := azureObserved(t, pool(tt.from))
+			pools := azureNodePools(t, azureRequired(), observed, pool(tt.to))
+			if len(pools) != 2 || pools[oldKey] == nil || pools[newKey] == nil {
+				t.Fatalf("want the old node pool and its replacement, got %v", keysOf(pools))
+			}
+			if pools[oldKey].GetName() == pools[newKey].GetName() ||
+				pools[oldKey].GetAnnotations()[externalNameAnnotation] == pools[newKey].GetAnnotations()[externalNameAnnotation] {
+				t.Error("the replacement has the name of the node pool it replaces")
+			}
+			oldSpec, _, _ := unstructured.NestedMap(pools[oldKey].Object, "spec", "forProvider")
+			wantSpec, _, _ := unstructured.NestedMap(observed[resource.Name(oldKey)].Resource.Object, "spec", "forProvider")
+			if diff := cmp.Diff(wantSpec, oldSpec); diff != "" {
+				t.Errorf("the old node pool changed (-want +got):\n%s", diff)
+			}
+			if count, _, _ := unstructured.NestedFloat64(pools[newKey].Object, "spec", "initProvider", "nodeCount"); count != 2 {
+				t.Errorf("the replacement starts with %v nodes, want the 2 it takes over", count)
+			}
+
+			observed[resource.Name(newKey)] = azureObserved(t, pool(tt.to))[resource.Name(newKey)]
+			pools = azureNodePools(t, azureRequired(), observed, pool(tt.to))
+			if len(pools) != 1 || pools[newKey] == nil {
+				t.Errorf("want only the replacement once it is ready, got %v", keysOf(pools))
+			}
+		})
+	}
+}
+
+func TestAzureNodePoolKeepsItsSubnet(t *testing.T) {
+	pool := azurePool("general", values("instance-type", "Standard_D2s_v6"))
+	key := GetAzureNodePoolKey("general", false)
+	subnet := func(required map[string][]resource.Required) string {
+		np := azureNodePools(t, required, azureObserved(t, pool), pool)[key]
+		return nestedString(np.Object, "spec", "forProvider", "vnetSubnetId")
+	}
+	noStatus := azureRequired()
+	for _, s := range noStatus[SubnetsKey] {
+		if s.Resource.GetName() == "private-0" {
+			delete(s.Resource.Object, "status")
+		}
+	}
+	missing := azureRequired()
+	missing[SubnetsKey] = missing[SubnetsKey][:2]
+	for name, required := range map[string]map[string][]resource.Required{"no status": noStatus, "missing": missing} {
+		if got := subnet(required); got != azureSubnetID("private-0") {
+			t.Errorf("subnet observer %s: pool moves to %s", name, got)
+		}
+	}
+}
+
+func TestAzureNodePoolWithoutClusterStatusFails(t *testing.T) {
+	required := azureRequired()
+	delete(required[ClusterKey][0].Resource.Object, "status")
+	_, err := GenerateZoneObjects(azureZone(azurePool("general", values("instance-type", "Standard_D2s_v6"))), required, nil,
+		logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
+	if err == nil || !strings.Contains(err.Error(), "cluster aks has no ID, Kubernetes version or OS SKU in its status yet") {
+		t.Errorf("error = %v", err)
 	}
 }
 

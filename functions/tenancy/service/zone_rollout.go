@@ -48,6 +48,9 @@ type nodePoolRollout struct {
 	log logging.Logger
 	// fields under spec.forProvider whose change replaces nodes
 	fields []string
+	// whether removing one of the fields replaces nodes too. Only for resources without late
+	// initialization, whose spec holds no fields the provider filled in.
+	removals bool
 	// status.atProvider field holding the cloud lifecycle state
 	stateField string
 	// status.atProvider field listing the pool's instances with their stateField, if reported
@@ -191,7 +194,8 @@ func (g *rolloutGate) release(i int) bool {
 }
 
 func (r nodePoolRollout) isApplied(desired, observed *unstructured.Unstructured) bool {
-	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath)
+	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath) &&
+		!(r.removals && fieldsRemoved(desired, observed, r.fields, forProviderPath, forProviderPath))
 }
 
 func (r nodePoolRollout) hold(desired, observed *unstructured.Unstructured) {
@@ -204,7 +208,8 @@ func (r nodePoolRollout) isSettled(observed *unstructured.Unstructured) bool {
 	if state := nestedString(observed.Object, "status", atProviderStatusSection, r.stateField); state != "" && state != nodePoolActiveState {
 		return false
 	}
-	if !fieldsContained(observed, observed, r.fields, forProviderPath, atProviderPath) {
+	if !fieldsContained(observed, observed, r.fields, forProviderPath, atProviderPath) ||
+		(r.removals && fieldsRemoved(observed, observed, r.fields, forProviderPath, atProviderPath)) {
 		return false
 	}
 	if !r.nodesSettled(observed) {
@@ -299,6 +304,29 @@ func fieldsContained(from, to *unstructured.Unstructured, fields, fromPath, toPa
 		}
 	}
 	return true
+}
+
+// fieldsRemoved reports whether a field not set under fromPath in from still has a value under toPath in to.
+func fieldsRemoved(from, to *unstructured.Unstructured, fields, fromPath, toPath []string) bool {
+	for _, field := range fields {
+		if _, found, _ := unstructured.NestedFieldNoCopy(from.Object, append(slices.Clone(fromPath), field)...); found {
+			continue
+		}
+		switch value, _, _ := unstructured.NestedFieldNoCopy(to.Object, append(slices.Clone(toPath), field)...); v := value.(type) {
+		case nil:
+		case string:
+			if v != "" {
+				return true
+			}
+		case []any:
+			if len(v) > 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // copyFields sets the spec.forProvider fields of desired that differ from observed to the observed
