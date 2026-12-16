@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -60,15 +61,37 @@ func (g azureZoneGenerator) generate() (map[string]client.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	nodePools, err := g.generateNodePools()
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(objs, nodePools)
+	return objs, nil
+}
+
+func (g azureZoneGenerator) generateNodePools() (map[string]client.Object, error) {
+	objs := make(map[string]client.Object)
+	var candidates []nodePoolCandidate
 	for _, pool := range g.zone.Spec.Pools {
 		np, err := g.getNodePool(pool)
 		if err != nil {
 			return nil, err
 		}
-		if np != nil {
-			objs[GetAzureNodePoolKey(pool.Name)] = np
+		if np == nil {
+			continue
 		}
+		key := GetAzureNodePoolKey(pool.Name)
+		candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np}
+		if observed, ok := g.observed[resource.Name(key)]; ok && observed.Resource != nil {
+			candidate.observed = &observed.Resource.Unstructured
+		}
+		candidates = append(candidates, candidate)
 	}
+	nodePoolRollout{
+		log:      g.log,
+		fields:   azureNodePoolRolloutFields,
+		draining: drainingPools(g.required[ZoneNodesKey], "", nil),
+	}.apply(objs, candidates)
 	return objs, nil
 }
 

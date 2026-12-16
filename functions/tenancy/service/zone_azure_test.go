@@ -8,6 +8,7 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/function-sdk-go/resource"
+	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
@@ -347,5 +348,64 @@ func azureGenerator(zone v1alpha1.Zone) zoneGenerator {
 		required:        required,
 		env:             env,
 		zoneAnnotations: map[string]string{base.TenancyZoneLabel: zone.Name},
+	}
+}
+
+func TestAzureNodePoolsRollOneAtATime(t *testing.T) {
+	const oldSize, newSize = "Standard_D2s_v6", "Standard_D4s_v6"
+	// specSize is the size the pool was last told to take, runningSize the one its nodes have
+	type observedPool struct{ specSize, runningSize string }
+	tests := map[string]struct {
+		first, second         observedPool
+		wantFirst, wantSecond string
+	}{
+		"both pools changed": {
+			first: observedPool{oldSize, oldSize}, second: observedPool{oldSize, oldSize},
+			wantFirst: newSize, wantSecond: oldSize,
+		},
+		"first pool rolling": {
+			first: observedPool{newSize, oldSize}, second: observedPool{oldSize, oldSize},
+			wantFirst: newSize, wantSecond: oldSize,
+		},
+		"first pool finished": {
+			first: observedPool{newSize, newSize}, second: observedPool{oldSize, oldSize},
+			wantFirst: newSize, wantSecond: newSize,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			pool := func(name, size string) v1alpha1.Pool {
+				return azurePool(name, values("instance-type", size), values("zone", "1", "2", "3"))
+			}
+			observed := map[resource.Name]resource.ObservedComposed{}
+			for name, state := range map[string]observedPool{"first": tt.first, "second": tt.second} {
+				objs, err := GenerateZoneObjects(azureZone(pool(name, state.specSize)), azureRequired(), nil,
+					logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				np := objs[GetAzureNodePoolKey(name)].(*unstructured.Unstructured)
+				atProvider, _, _ := unstructured.NestedMap(np.Object, "spec", "forProvider")
+				atProvider["vmSize"] = state.runningSize
+				np.Object["status"] = map[string]any{"atProvider": atProvider, "conditions": []any{
+					map[string]any{"type": "Ready", "status": "True"},
+					map[string]any{"type": "Synced", "status": "True"},
+				}}
+				observed[resource.Name(GetAzureNodePoolKey(name))] = resource.ObservedComposed{
+					Resource: &composed.Unstructured{Unstructured: *np},
+				}
+			}
+			objs, err := GenerateZoneObjects(azureZone(pool("first", newSize), pool("second", newSize)), azureRequired(),
+				observed, logging.NewNopLogger(), apis.CloudProviderAzure, apis.Authz{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range map[string]string{"first": tt.wantFirst, "second": tt.wantSecond} {
+				np := objs[GetAzureNodePoolKey(name)].(*unstructured.Unstructured)
+				if got := nestedString(np.Object, "spec", "forProvider", "vmSize"); got != want {
+					t.Errorf("pool %s gets vmSize %s, want %s", name, got, want)
+				}
+			}
+		})
 	}
 }

@@ -40,6 +40,8 @@ var (
 	awsNodeGroupForceNewFields = []string{"instanceTypes", "capacityType", "amiType", awsNodeGroupSubnetIDsField}
 	// OKE applies these to existing nodes only through node cycling, otherwise to new nodes.
 	ociNodePoolRolloutFields = []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}
+	// AKS replaces the nodes for these, by an upgrade or through the temporary pool.
+	azureNodePoolRolloutFields = []string{"orchestratorVersion", "osSku", "vmSize", "vnetSubnetId", "zones"}
 )
 
 type nodePoolRollout struct {
