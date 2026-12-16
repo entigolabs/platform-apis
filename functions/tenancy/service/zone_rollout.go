@@ -71,6 +71,10 @@ type nodePoolCandidate struct {
 	replaced map[string]replacedNodePool
 	// desired has no node yet that could take over from the replaced ones
 	awaitingNodes bool
+	// the pool should have nodes, but has none. Other pools keep theirs until it gets one.
+	lacksNodes bool
+	// the pool has no nodes to lose, so its change doesn't wait for other pools
+	empty bool
 }
 
 type replacedNodePool struct {
@@ -81,7 +85,7 @@ type replacedNodePool struct {
 // apply adds the candidates to objs so that at most one existing pool replaces its nodes at a time.
 // A change is released only while no other pool is unsettled; held pools keep their observed values
 // for the rollout fields. A pool's own unsettled state doesn't hold its change, so a failed rollout
-// can be fixed. New pools are created right away as they don't replace nodes.
+// can be fixed. New pools are created, and empty ones changed, right away as they don't replace nodes.
 func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodePoolCandidate) {
 	gate := rolloutGate{unsettled: make([]bool, len(candidates)), held: r.busy || r.drainingWithout(candidates)}
 	dropReplaced := make([]bool, len(candidates))
@@ -107,8 +111,8 @@ func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodeP
 // NodeGroups it replaces can be dropped as the replacement has settled.
 func (r nodePoolRollout) inspect(candidate nodePoolCandidate) (unsettled, dropReplaced bool) {
 	if candidate.observed != nil {
-		unsettled = candidate.awaitingNodes || !r.isSettled(candidate.observed)
-		return unsettled, !unsettled && len(candidate.replaced) > 0
+		settled := !candidate.awaitingNodes && r.isSettled(candidate.observed)
+		return !settled || candidate.lacksNodes, settled && len(candidate.replaced) > 0
 	}
 	for _, replaced := range candidate.replaced {
 		if !r.isSettled(replaced.observed) {
@@ -152,7 +156,7 @@ func (r nodePoolRollout) applyCandidate(objs map[string]client.Object, candidate
 	case candidate.observed == nil && len(candidate.replaced) == 0:
 		objs[candidate.key] = candidate.desired
 	case candidate.observed == nil:
-		if !gate.release(i) {
+		if !candidate.empty && !gate.release(i) {
 			r.log.Debug("Holding node group replacement until the previous rollout finishes", "resource", candidate.key)
 			return
 		}
@@ -160,7 +164,7 @@ func (r nodePoolRollout) applyCandidate(objs map[string]client.Object, candidate
 		objs[candidate.key] = candidate.desired
 	default:
 		if !r.isApplied(candidate.desired, candidate.observed) {
-			if gate.release(i) {
+			if candidate.empty || gate.release(i) {
 				r.log.Debug("Rolling out node pool", "resource", candidate.key)
 			} else {
 				r.log.Debug("Holding node pool update until the previous rollout finishes", "resource", candidate.key)

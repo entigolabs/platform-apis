@@ -124,7 +124,9 @@ func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolC
 	if err != nil {
 		return nil, err
 	}
-	candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np, observed: observed}
+	// The provider doesn't report a node pool for which Azure had no VMs as failed.
+	candidate := nodePoolCandidate{key: key, pool: g.zonePool(pool), desired: np, observed: observed,
+		lacksNodes: spec.minSize >= 1 && g.isEmpty(np), empty: g.isEmpty(np)}
 	if other == nil {
 		return &candidate, nil
 	}
@@ -136,22 +138,36 @@ func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolC
 	}
 	copyFields(retained, other, azureNodePoolRolloutFields)
 	candidate.replaced = map[string]replacedNodePool{otherKey: {retained: retained, observed: other}}
-	// The provider doesn't report a node pool for which Azure had no VMs as failed.
-	candidate.awaitingNodes = g.hasNode(other, false) && !g.hasNode(np, true)
-	// the replacement starts with as many nodes as it takes over
+	candidate.empty = candidate.empty && g.isEmpty(other)
+	candidate.awaitingNodes = !g.isEmpty(other) && !g.hasReadyNode(np)
+	// The replacement starts with as many nodes as it takes over, and at least one: the old node pool
+	// stays until it has one, and the autoscaler adds none while the pods fit on the old nodes.
 	nodeCount, _, _ := unstructured.NestedFieldNoCopy(other.Object, "status", atProviderStatusSection, "nodeCount")
-	size := min(max(float64(toInt64(nodeCount)), spec.minSize), spec.maxSize)
+	size := min(max(float64(toInt64(nodeCount)), spec.minSize, 1), spec.maxSize)
 	_ = unstructured.SetNestedField(np.Object, size, "spec", "initProvider", "nodeCount")
 	return &candidate, nil
 }
 
-// hasNode reports whether a node of the AKS node pool is in the cluster, and Ready if asked.
-func (g azureZoneGenerator) hasNode(nodePool *unstructured.Unstructured, ready bool) bool {
+// isEmpty reports whether the cluster has no node of the AKS node pool, nor of the temporary one that
+// holds its nodes during a rotation. It isn't known before Crossplane has read the nodes.
+func (g azureZoneGenerator) isEmpty(nodePool *unstructured.Unstructured) bool {
+	nodes, known := g.required[ZoneNodesKey]
+	name := nodePool.GetAnnotations()[externalNameAnnotation]
+	temporaryName := nestedString(nodePool.Object, "spec", forProviderSpecSection, "temporaryNameForRotation")
+	return known && !slices.ContainsFunc(nodes, func(node resource.Required) bool {
+		return isNodeOf(node, name) || isNodeOf(node, temporaryName)
+	})
+}
+
+func (g azureZoneGenerator) hasReadyNode(nodePool *unstructured.Unstructured) bool {
 	name := nodePool.GetAnnotations()[externalNameAnnotation]
 	return slices.ContainsFunc(g.required[ZoneNodesKey], func(node resource.Required) bool {
-		return node.Resource != nil && node.Resource.GetLabels()[azureNodePoolLabel] == name &&
-			(!ready || isNodeReady(node.Resource))
+		return isNodeOf(node, name) && isNodeReady(node.Resource)
 	})
+}
+
+func isNodeOf(node resource.Required, nodePoolName string) bool {
+	return nodePoolName != "" && node.Resource != nil && node.Resource.GetLabels()[azureNodePoolLabel] == nodePoolName
 }
 
 func isNodeReady(node *unstructured.Unstructured) bool {
@@ -234,6 +250,9 @@ func parseAzurePool(pool v1alpha1.Pool) (azurePoolSpec, error) {
 	}
 	if spec.vmSize == "" {
 		return spec, fmt.Errorf("pool %s: instance-type is required on Azure", pool.Name)
+	}
+	if spec.maxSize == -1 && spec.minSize == 0 {
+		return spec, fmt.Errorf("pool %s: min-size 0 needs a max-size", pool.Name)
 	}
 	if spec.maxSize == -1 {
 		spec.maxSize = spec.minSize
