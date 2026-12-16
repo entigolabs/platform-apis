@@ -409,3 +409,16 @@ func TestAzureNodePoolsRollOneAtATime(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureRotationNameDiffersFromPoolName(t *testing.T) {
+	// the 4th letter is the one the rotation name replaces
+	for _, zonePool := range []string{"azure-default", "azurt-default", "team-default", "a-r", "r-r", "1-r"} {
+		name, rotation := getAzureNodePoolName(zonePool), getAzureNodePoolRotationName(zonePool)
+		if name == rotation {
+			t.Errorf("%s: pool and temporary pool are both named %s", zonePool, name)
+		}
+		if len(rotation) > azureNodePoolNameMaxLength {
+			t.Errorf("%s: temporary pool name %s is longer than %d", zonePool, rotation, azureNodePoolNameMaxLength)
+		}
+	}
+}

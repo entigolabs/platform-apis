@@ -235,9 +235,14 @@ func getAzureNodePoolName(zonePool string) string {
 	return azureNodePoolName(zonePool, "")
 }
 
-// getAzureNodePoolRotationName is the name AKS gives the temporary pool while it rotates the nodes.
+// getAzureNodePoolRotationName is the name AKS gives the temporary pool while it rotates the nodes. It
+// must differ from the pool's own name: with the same one, the pool is deleted before its replacement
+// exists.
 func getAzureNodePoolRotationName(zonePool string) string {
-	return azureNodePoolName(zonePool, "r")
+	if name := azureNodePoolName(zonePool, "r"); name != getAzureNodePoolName(zonePool) {
+		return name
+	}
+	return azureNodePoolName(zonePool, "t")
 }
 
 func azureNodePoolName(zonePool, marker string) string {
