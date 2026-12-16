@@ -1330,11 +1330,15 @@ func TestAzureZoneReadsTheObserversInTheProviderNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, kind := range map[string]string{service.ClusterKey: "KubernetesCluster", service.SubnetsKey: "Subnet"} {
+	for key, kind := range map[string]string{service.ClusterKey: "KubernetesCluster", service.SubnetsKey: "Subnet",
+		service.NodeGroupsKey: "KubernetesClusterNodePool"} {
 		selector := selectors[key]
 		if selector == nil || selector.Kind != kind || selector.Namespace == nil || *selector.Namespace != "crossplane-azure" {
 			t.Errorf("%s selector = %v, want %s in namespace crossplane-azure", key, selector, kind)
 		}
+	}
+	if got := selectors[service.NodeGroupsKey].GetMatchLabels().GetLabels()["crossplane.io/composite"]; got != xr.GetName() {
+		t.Errorf("node pools of Zone %q are read, want %q", got, xr.GetName())
 	}
 	if _, ok := selectors[service.SecurityGroupKey]; ok {
 		t.Error("Azure has no node security group to read")

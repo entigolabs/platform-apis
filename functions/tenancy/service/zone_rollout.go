@@ -69,6 +69,8 @@ type nodePoolCandidate struct {
 	observed *unstructured.Unstructured
 	// NodeGroups of the same pool that desired replaces, kept until desired has settled
 	replaced map[string]replacedNodePool
+	// desired has no node yet that could take over from the replaced ones
+	awaitingNodes bool
 }
 
 type replacedNodePool struct {
@@ -105,7 +107,7 @@ func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodeP
 // NodeGroups it replaces can be dropped as the replacement has settled.
 func (r nodePoolRollout) inspect(candidate nodePoolCandidate) (unsettled, dropReplaced bool) {
 	if candidate.observed != nil {
-		unsettled = !r.isSettled(candidate.observed)
+		unsettled = candidate.awaitingNodes || !r.isSettled(candidate.observed)
 		return unsettled, !unsettled && len(candidate.replaced) > 0
 	}
 	for _, replaced := range candidate.replaced {

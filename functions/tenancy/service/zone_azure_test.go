@@ -1,6 +1,7 @@
 package service
 
 import (
+	"maps"
 	"reflect"
 	"regexp"
 	"strings"
@@ -222,6 +223,10 @@ func TestGetAzureNodePool(t *testing.T) {
 		"max-size in values": {
 			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), values("max-size", "5")),
 			wantErr: "pool general: requirement max-size needs a value, not values",
+		},
+		"negative max-size": {
+			pool:    azurePool("general", values("instance-type", "Standard_D4s_v5"), value("max-size", intstr.FromInt32(-5))),
+			wantErr: "pool general: requirement max-size can't be negative",
 		},
 		"min-size above max-size": {
 			pool: azurePool("general", values("instance-type", "Standard_D4s_v5"), value("min-size", intstr.FromInt32(5)),
@@ -500,8 +505,9 @@ func TestAzureNodePoolHeldWhileAnotherDrains(t *testing.T) {
 }
 
 func TestAzureCapacityTypeChangeReplacesNodePool(t *testing.T) {
-	pool := func(capacityType string) v1alpha1.Pool {
-		return azurePool("general", values("instance-type", "Standard_D2s_v6"), value("capacity-type", intstr.FromString(capacityType)),
+	// the VM size changes in the same edit, which must not reach the old node pool
+	pool := func(capacityType, vmSize string) v1alpha1.Pool {
+		return azurePool("general", values("instance-type", vmSize), value("capacity-type", intstr.FromString(capacityType)),
 			value("min-size", intstr.FromInt32(1)), value("max-size", intstr.FromInt32(3)))
 	}
 	for name, tt := range map[string]struct{ from, to string }{
@@ -509,8 +515,20 @@ func TestAzureCapacityTypeChangeReplacesNodePool(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			oldKey, newKey := GetAzureNodePoolKey("general", tt.from == "SPOT"), GetAzureNodePoolKey("general", tt.to == "SPOT")
-			observed := azureObserved(t, pool(tt.from))
-			pools := azureNodePools(t, azureRequired(), observed, pool(tt.to))
+			before, after := pool(tt.from, "Standard_D2s_v6"), pool(tt.to, "Standard_D4s_v6")
+			observed, replacement := azureObserved(t, before), azureObserved(t, after)[resource.Name(newKey)]
+			node := func(of resource.ObservedComposed, ready string) resource.Required {
+				return resource.Required{Resource: &unstructured.Unstructured{Object: map[string]any{
+					"metadata": map[string]any{"labels": map[string]any{
+						azureNodePoolLabel: of.Resource.GetAnnotations()[externalNameAnnotation], zonePoolAnnotation: "payments-general",
+					}},
+					"status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": ready}}},
+				}}}
+			}
+			required := azureRequired()
+			required[ZoneNodesKey] = []resource.Required{node(observed[resource.Name(oldKey)], "True")}
+
+			pools := azureNodePools(t, required, observed, after)
 			if len(pools) != 2 || pools[oldKey] == nil || pools[newKey] == nil {
 				t.Fatalf("want the old node pool and its replacement, got %v", keysOf(pools))
 			}
@@ -523,16 +541,51 @@ func TestAzureCapacityTypeChangeReplacesNodePool(t *testing.T) {
 			if diff := cmp.Diff(wantSpec, oldSpec); diff != "" {
 				t.Errorf("the old node pool changed (-want +got):\n%s", diff)
 			}
-			if count, _, _ := unstructured.NestedFloat64(pools[newKey].Object, "spec", "initProvider", "nodeCount"); count != 2 {
-				t.Errorf("the replacement starts with %v nodes, want the 2 it takes over", count)
+
+			// AKS has the replacement, but no Ready node in it
+			observed[resource.Name(newKey)] = replacement
+			for _, nodes := range [][]resource.Required{nil, {node(replacement, "False")}} {
+				waiting := azureRequired()
+				waiting[ZoneNodesKey] = append(nodes, required[ZoneNodesKey]...)
+				pools = azureNodePools(t, waiting, observed, after)
+				if len(pools) != 2 {
+					t.Errorf("want the old node pool kept until the replacement has a Ready node, got %v", keysOf(pools))
+				}
+				if count, _, _ := unstructured.NestedFloat64(pools[newKey].Object, "spec", "initProvider", "nodeCount"); count != 2 {
+					t.Errorf("the replacement starts with %v nodes, want the 2 it takes over", count)
+				}
 			}
 
-			observed[resource.Name(newKey)] = azureObserved(t, pool(tt.to))[resource.Name(newKey)]
-			pools = azureNodePools(t, azureRequired(), observed, pool(tt.to))
+			required[ZoneNodesKey] = append(required[ZoneNodesKey], node(replacement, "True"))
+			pools = azureNodePools(t, required, observed, after)
 			if len(pools) != 1 || pools[newKey] == nil {
-				t.Errorf("want only the replacement once it is ready, got %v", keysOf(pools))
+				t.Errorf("want only the replacement once it has a Ready node, got %v", keysOf(pools))
 			}
 		})
+	}
+}
+
+func TestAzureEmptyNodePoolIsReplacedWithoutNodes(t *testing.T) {
+	pool := func(capacityType string) v1alpha1.Pool {
+		return azurePool("general", values("instance-type", "Standard_D2s_v6"), value("capacity-type", intstr.FromString(capacityType)))
+	}
+	observed := azureObserved(t, pool("ON_DEMAND"))
+	maps.Copy(observed, azureObserved(t, pool("SPOT")))
+	pools := azureNodePools(t, azureRequired(), observed, pool("SPOT"))
+	if len(pools) != 1 || pools[GetAzureNodePoolKey("general", true)] == nil {
+		t.Errorf("want only the replacement of a node pool without nodes, got %v", keysOf(pools))
+	}
+}
+
+func TestAzureNodePoolHeldWhileAnotherIsDeleted(t *testing.T) {
+	size := func(size string) v1alpha1.Requirement { return values("instance-type", size) }
+	required := azureRequired()
+	required[NodeGroupsKey] = []resource.Required{{Resource: &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": "payments-first", "deletionTimestamp": "2026-01-01T00:00:00Z"},
+	}}}}
+	pools := azureNodePools(t, required, azureObserved(t, azurePool("second", size("Standard_D2s_v6"))), azurePool("second", size("Standard_D4s_v6")))
+	if got := nestedString(pools[GetAzureNodePoolKey("second", false)].Object, "spec", "forProvider", "vmSize"); got != "Standard_D2s_v6" {
+		t.Errorf("the pool changed to %s while another node pool is being deleted", got)
 	}
 }
 

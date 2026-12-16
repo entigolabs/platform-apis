@@ -110,7 +110,7 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 		case apis.CloudProviderOCI:
 			maps.Copy(resources, ociSelectors(env))
 		case apis.CloudProviderAzure:
-			maps.Copy(resources, azureSelectors(env))
+			maps.Copy(resources, azureSelectors(zone.Name, env))
 		default:
 			maps.Copy(resources, awsSelectors(zone.Name, env))
 		}
@@ -246,7 +246,7 @@ func ociSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
 }
 
 // azureSelectors reads the observers crossplane-azure creates in the namespace named like its provider config.
-func azureSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
+func azureSelectors(zoneName string, env apis.Environment) map[string]*fnv1.ResourceSelector {
 	return map[string]*fnv1.ResourceSelector{
 		service.ClusterKey: {
 			Kind:       "KubernetesCluster",
@@ -259,6 +259,14 @@ func azureSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
 			ApiVersion: azureNetworkApiVersion,
 			Namespace:  &env.AzureProvider,
 			Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{}}},
+		},
+		service.NodeGroupsKey: {
+			Kind:       "KubernetesClusterNodePool",
+			ApiVersion: azureContainerServiceApiVersion,
+			Namespace:  &env.AzureProvider,
+			Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
+				"crossplane.io/composite": zoneName,
+			}}},
 		},
 	}
 }

@@ -27,6 +27,9 @@ const (
 	// the AKS default
 	azureNodePoolMaxSurge = "10%"
 
+	// AKS labels every node with its node pool's name
+	azureNodePoolLabel = "kubernetes.azure.com/agentpool"
+
 	// tells a pool's Spot node pool from its regular one; pool names can't contain a dot
 	azureSpotSuffix = ".spot"
 )
@@ -97,6 +100,7 @@ func (g azureZoneGenerator) generateNodePools() (map[string]client.Object, error
 		log:      g.log,
 		fields:   azureNodePoolRolloutFields,
 		removals: true,
+		busy:     g.hasDeletingNodeGroups(),
 		draining: drainingPools(g.required[ZoneNodesKey], "", nil),
 	}.apply(objs, candidates)
 	return objs, nil
@@ -132,13 +136,30 @@ func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolC
 	}
 	copyFields(retained, other, azureNodePoolRolloutFields)
 	candidate.replaced = map[string]replacedNodePool{otherKey: {retained: retained, observed: other}}
-	if observed == nil {
-		// the replacement starts with as many nodes as it takes over
-		nodeCount, _, _ := unstructured.NestedFieldNoCopy(other.Object, "status", atProviderStatusSection, "nodeCount")
-		size := min(max(float64(toInt64(nodeCount)), spec.minSize), spec.maxSize)
-		_ = unstructured.SetNestedField(np.Object, size, "spec", "initProvider", "nodeCount")
-	}
+	// The provider doesn't report a node pool for which Azure had no VMs as failed.
+	candidate.awaitingNodes = g.hasNode(other, false) && !g.hasNode(np, true)
+	// the replacement starts with as many nodes as it takes over
+	nodeCount, _, _ := unstructured.NestedFieldNoCopy(other.Object, "status", atProviderStatusSection, "nodeCount")
+	size := min(max(float64(toInt64(nodeCount)), spec.minSize), spec.maxSize)
+	_ = unstructured.SetNestedField(np.Object, size, "spec", "initProvider", "nodeCount")
 	return &candidate, nil
+}
+
+// hasNode reports whether a node of the AKS node pool is in the cluster, and Ready if asked.
+func (g azureZoneGenerator) hasNode(nodePool *unstructured.Unstructured, ready bool) bool {
+	name := nodePool.GetAnnotations()[externalNameAnnotation]
+	return slices.ContainsFunc(g.required[ZoneNodesKey], func(node resource.Required) bool {
+		return node.Resource != nil && node.Resource.GetLabels()[azureNodePoolLabel] == name &&
+			(!ready || isNodeReady(node.Resource))
+	})
+}
+
+func isNodeReady(node *unstructured.Unstructured) bool {
+	conditions, _, _ := unstructured.NestedSlice(node.Object, "status", "conditions")
+	return slices.ContainsFunc(conditions, func(c any) bool {
+		condition, _ := c.(map[string]any)
+		return condition[conditionTypeKey] == conditionTypeReady && condition[conditionStatusKey] == conditionTrue
+	})
 }
 
 func (g azureZoneGenerator) observedNodePool(key string) *unstructured.Unstructured {
@@ -149,7 +170,7 @@ func (g azureZoneGenerator) observedNodePool(key string) *unstructured.Unstructu
 }
 
 // nodePoolSubnetID keeps a pool in its subnet unless that is known to be of another type, as moving it
-// replaces its nodes. A subnet whose observer has no status yet isn't known.
+// replaces its nodes. A subnet whose observer has no status yet, or is gone, isn't known.
 func (g azureZoneGenerator) nodePoolSubnetID(current *unstructured.Unstructured) string {
 	if current != nil {
 		id := nestedString(current.Object, "spec", forProviderSpecSection, "vnetSubnetId")
@@ -230,6 +251,9 @@ func getAzurePoolSize(poolName string, requirement v1alpha1.Requirement) (float6
 	size, err := getIntOrFloat(requirement.Value)
 	if err != nil {
 		return 0, fmt.Errorf("pool %s: requirement %s: %w", poolName, requirement.Key, err)
+	}
+	if size < 0 {
+		return 0, fmt.Errorf("pool %s: requirement %s can't be negative", poolName, requirement.Key)
 	}
 	return size, nil
 }
