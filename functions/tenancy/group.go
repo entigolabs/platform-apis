@@ -26,6 +26,8 @@ const (
 	ociContainerEngineApiVersion    = "containerengine.oci.upbound.io/v1alpha1"
 	ociNetworkingApiVersion         = "networking.oci.upbound.io/v1alpha1"
 	ociIngressClassParamsApiVersion = "ingress.oraclecloud.com/v1beta1"
+	azureContainerServiceApiVersion = "containerservice.azure.m.upbound.io/v1beta1"
+	azureNetworkApiVersion          = "network.azure.m.upbound.io/v1beta1"
 	infralibZone                    = "infralib"
 )
 
@@ -104,9 +106,12 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 		if err := env.ValidateFor(g.cloudProvider, g.authz); err != nil {
 			return nil, err
 		}
-		if g.cloudProvider == apis.CloudProviderOCI {
+		switch g.cloudProvider {
+		case apis.CloudProviderOCI:
 			maps.Copy(resources, ociSelectors(env))
-		} else {
+		case apis.CloudProviderAzure:
+			maps.Copy(resources, azureSelectors(env))
+		default:
 			maps.Copy(resources, awsSelectors(zone.Name, env))
 		}
 		maps.Copy(resources, service.AuthzSelectors(g.authz))
@@ -238,6 +243,24 @@ func ociSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
 		Match:      &fnv1.ResourceSelector_MatchName{MatchName: service.TemplateNodePoolName},
 	}
 	return resources
+}
+
+// azureSelectors reads the observers crossplane-azure creates in the namespace named like its provider config.
+func azureSelectors(env apis.Environment) map[string]*fnv1.ResourceSelector {
+	return map[string]*fnv1.ResourceSelector{
+		service.ClusterKey: {
+			Kind:       "KubernetesCluster",
+			ApiVersion: azureContainerServiceApiVersion,
+			Namespace:  &env.AzureProvider,
+			Match:      &fnv1.ResourceSelector_MatchName{MatchName: env.Cluster},
+		},
+		service.SubnetsKey: {
+			Kind:       "Subnet",
+			ApiVersion: azureNetworkApiVersion,
+			Namespace:  &env.AzureProvider,
+			Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{}}},
+		},
+	}
 }
 
 func (g *GroupImpl) GetObservedStatus(_ *composed.Unstructured) (map[string]interface{}, error) {

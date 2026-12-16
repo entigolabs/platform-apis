@@ -10,8 +10,9 @@ import (
 type CloudProvider string
 
 const (
-	CloudProviderAWS CloudProvider = "aws"
-	CloudProviderOCI CloudProvider = "oracle"
+	CloudProviderAWS   CloudProvider = "aws"
+	CloudProviderOCI   CloudProvider = "oracle"
+	CloudProviderAzure CloudProvider = "azure"
 )
 
 type Environment struct {
@@ -19,6 +20,7 @@ type Environment struct {
 	ArgoCDNamespace                string             `json:"argoCDNamespace"`
 	AWSProvider                    string             `json:"awsProvider"`
 	AMIReleaseVersion              string             `json:"amiReleaseVersion,omitempty"`
+	AzureProvider                  string             `json:"azureProvider,omitempty"` // crossplane-azure ClusterProviderConfig, also the namespace of its observers
 	Cluster                        string             `json:"cluster"`
 	CreateAppsNamespace            bool               `json:"createAppsNamespace"`
 	ComputeSubnetType              string             `json:"computeSubnetType"`
@@ -81,12 +83,22 @@ func (e Environment) ValidateFor(provider CloudProvider, settings Authz) error {
 		if e.OCIProvider == "" {
 			return errors.New("oracleProvider is required")
 		}
+		if e.SecurityGroup == "" {
+			return errors.New("securityGroup is required")
+		}
+	case CloudProviderAzure:
+		if e.AzureProvider == "" {
+			return errors.New("azureProvider is required")
+		}
 	default:
 		if e.AWSProvider == "" {
 			return errors.New("awsProvider is required")
 		}
 		if e.VPC == "" {
 			return errors.New("vpc is required")
+		}
+		if e.SecurityGroup == "" {
+			return errors.New("securityGroup is required")
 		}
 	}
 	return nil
@@ -95,9 +107,6 @@ func (e Environment) ValidateFor(provider CloudProvider, settings Authz) error {
 func (e Environment) Validate() error {
 	if e.ArgoCDNamespace == "" {
 		return errors.New("argoCDNamespace is required")
-	}
-	if e.SecurityGroup == "" {
-		return errors.New("securityGroup is required")
 	}
 	if e.Cluster == "" {
 		return errors.New("cluster is required")

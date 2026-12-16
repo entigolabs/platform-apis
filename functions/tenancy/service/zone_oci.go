@@ -77,15 +77,16 @@ func newOCIZoneGenerator(common zoneGenerator) (ociZoneGenerator, error) {
 	if key := firstRequired(g.required, KMSDataKeyKey); key != nil {
 		g.dataKeyID = nestedString(key.Object, "status", "atProvider", "id")
 	}
-	g.subnetIDs = g.getComputeSubnetIDs()
+	g.subnetIDs = computeSubnetIDs(g.required, g.env.ComputeSubnetType)
 	g.templatePool = firstRequired(g.required, TemplateNodePoolKey)
 	return g, nil
 }
 
-func (g ociZoneGenerator) getComputeSubnetIDs() []string {
+// computeSubnetIDs gives the IDs of the observed subnets of the compute subnet type, sorted by name.
+func computeSubnetIDs(required map[string][]resource.Required, subnetType string) []string {
 	var subnets []*unstructured.Unstructured
-	for _, subnet := range g.required[SubnetsKey] {
-		if subnet.Resource != nil && subnet.Resource.GetLabels()[subnetTypeLabel] == g.env.ComputeSubnetType {
+	for _, subnet := range required[SubnetsKey] {
+		if subnet.Resource != nil && subnet.Resource.GetLabels()[subnetTypeLabel] == subnetType {
 			subnets = append(subnets, subnet.Resource)
 		}
 	}

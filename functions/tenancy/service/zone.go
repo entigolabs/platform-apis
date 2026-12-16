@@ -91,6 +91,8 @@ type zoneGenerator struct {
 	roleMappings    map[string][]string
 	projectRoles    []argocd.ProjectRole
 	settings        apis.Authz
+	// spotToleration adds the toleration for the taint AKS puts on every Spot node, see spotTolerationMutation
+	spotToleration bool
 }
 
 func GenerateZoneObjects(
@@ -147,12 +149,20 @@ func GenerateZoneObjects(
 		projectRoles:  projectRoles,
 		settings:      settings,
 	}
-	if cloudProvider == apis.CloudProviderOCI {
+	switch cloudProvider {
+	case apis.CloudProviderOCI:
 		oci, err := newOCIZoneGenerator(generator)
 		if err != nil {
 			return nil, err
 		}
 		return oci.generate()
+	case apis.CloudProviderAzure:
+		generator.spotToleration = true
+		azure, err := newAzureZoneGenerator(generator)
+		if err != nil {
+			return nil, err
+		}
+		return azure.generate()
 	}
 	aws, err := newAWSZoneGenerator(generator)
 	if err != nil {
@@ -702,7 +712,7 @@ func (g zoneGenerator) getMutatingPolicy(namespaceName, pool string) client.Obje
 				Name:       "namespace-filter",
 				Expression: `object.metadata.namespace == "` + namespaceName + `"`,
 			}},
-			Mutations: []admissionregistrationv1alpha1.Mutation{
+			Mutations: g.withSpotToleration([]admissionregistrationv1alpha1.Mutation{
 				{
 					PatchType: admissionregistrationv1alpha1.PatchTypeJSONPatch,
 					JSONPatch: &admissionregistrationv1alpha1.JSONPatch{
@@ -722,10 +732,40 @@ func (g zoneGenerator) getMutatingPolicy(namespaceName, pool string) client.Obje
 ]%s`, initial, escapeJSONPointer(base.TenancyZoneLabel), g.zone.Name, poolPatch),
 					},
 				},
-			},
+			}),
 		},
 	}
 }
+
+// withSpotToleration appends spotTolerationMutation where the Zone's Spot nodes are tainted. AKS
+// taints every Spot node and the taint cannot be removed, while the nodeSelector alone already
+// keeps the pods in their Zone and pool, so the toleration only admits them to Spot nodes they
+// select, as on AWS and OCI, where Spot nodes carry no taint.
+func (g zoneGenerator) withSpotToleration(mutations []admissionregistrationv1alpha1.Mutation) []admissionregistrationv1alpha1.Mutation {
+	if !g.spotToleration {
+		return mutations
+	}
+	return append(mutations, admissionregistrationv1alpha1.Mutation{
+		PatchType: admissionregistrationv1alpha1.PatchTypeJSONPatch,
+		JSONPatch: &admissionregistrationv1alpha1.JSONPatch{Expression: spotTolerationMutation},
+	})
+}
+
+var spotTolerationMutation = fmt.Sprintf(`!has(object.spec.tolerations) ?
+[
+  JSONPatch{
+    op: "add",
+    path: "/spec/tolerations",
+    value: [%[1]s]
+  }
+] : object.spec.tolerations.exists(t, has(t.key) && t.key == "%[2]s") ? [] : [
+  JSONPatch{
+    op: "add",
+    path: "/spec/tolerations/-",
+    value: %[1]s
+  }
+]`, fmt.Sprintf(`Object.spec.tolerations{key: "%s", operator: "Equal", value: "%s", effect: "NoSchedule"}`,
+	azureSpotTaintKey, azureSpotTaintValue), azureSpotTaintKey)
 
 func (g zoneGenerator) getLabelsMutatingPolicy(namespaceName string) client.Object {
 	return &policyv1.MutatingPolicy{

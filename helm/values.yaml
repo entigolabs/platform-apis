@@ -1,6 +1,6 @@
 global:
-  # Cloud the cluster runs on, aws or oracle. Selects which cloud's resources the zone function
-  # creates for a Zone's pools.
+  # Cloud the cluster runs on, aws, oracle or azure. Selects which cloud's resources the zone
+  # function creates for a Zone's pools.
   cloudProvider: aws
   # IDs of the environment's KMS keys, supplied by the infralib agent from optional
   # outputs. Empty means the environment has no KMS module, and every KMS reference in
@@ -288,6 +288,8 @@ zone:
     argoCDNamespace: "argocd"
     awsProvider: "crossplane-aws"
     oracleProvider: "crossplane-oracle"
+    # crossplane-azure's ClusterProviderConfig, also the namespace of its observers
+    azureProvider: "crossplane-azure"
     # User groups that get a role in every Zone. A Zone can add its own groups with
     # spec.roleMapping, which applies only to that Zone's Namespaces.
     roleMapping:

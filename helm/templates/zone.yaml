@@ -147,6 +147,11 @@ rules:
   resources: ["*"]
   verbs: ["get", "watch", "list"]
 {{- end }}
+{{- if eq .Values.global.cloudProvider "azure" }}
+- apiGroups: ["containerservice.azure.m.upbound.io", "network.azure.m.upbound.io"]
+  resources: ["*"]
+  verbs: ["get", "watch", "list"]
+{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -384,6 +389,9 @@ data:
   awsProvider: {{ .Values.zone.environmentConfig.awsProvider }}
 {{- if eq .Values.global.cloudProvider "oracle" }}
   oracleProvider: {{ .Values.zone.environmentConfig.oracleProvider }}
+{{- end }}
+{{- if eq .Values.global.cloudProvider "azure" }}
+  azureProvider: {{ .Values.zone.environmentConfig.azureProvider }}
 {{- end }}
 {{- if .Values.authz.enabled }}
 {{- else }}
