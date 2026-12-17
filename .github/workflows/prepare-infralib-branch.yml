@@ -50,6 +50,7 @@ jobs:
         with:
           repository: ${{ env.INFRALIB_REPO }}
           token: ${{ secrets.INFRALIB_PAT }}
+          ref: rmit-59-azure-support
           path: infralib
 
       - name: Setup Helm
@@ -122,6 +123,7 @@ jobs:
                           cp "$SOURCE/templates/oci_zone.yaml"                    "$TARGET/templates/"
                           cp "$SOURCE/templates/oci_zone_namespace.yaml"          "$TARGET/templates/"
                           cp "$SOURCE/templates/oci_zone_pod.yaml"                "$TARGET/templates/"
+                          cp "$SOURCE"/templates/azure_zone*.yaml                 "$TARGET/templates/"
                           cp "$SOURCE/templates/zone_rollout.yaml"                "$TARGET/templates/"
                           cp "$SOURCE/templates/b_test_application.yaml"          "$TARGET/templates/"
                           cp "$SOURCE/templates/b_denied_application.yaml"        "$TARGET/templates/"
