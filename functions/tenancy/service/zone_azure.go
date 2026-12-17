@@ -31,6 +31,9 @@ const (
 
 	// AKS labels every node with its node pool's name
 	azureNodePoolLabel = "kubernetes.azure.com/agentpool"
+	// AKS keeps the autoscaler from removing the nodes of an upgrade, until the node pool is upgraded
+	azureScaleDownDisabledReason = "kubernetes.azure.com/azure-cluster-autoscaler-scale-down-disabled-reason"
+	azureUpgradeReason           = "upgrade"
 
 	// tells a pool's Spot node pool from its regular one; pool names can't contain a dot
 	azureSpotSuffix = ".spot"
@@ -150,11 +153,17 @@ func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolC
 	return &candidate, nil
 }
 
-// replacingPools returns the zone pools that still replace nodes. During an upgrade the provider reports
-// the new version before the nodes have it, and between two nodes none is drained.
+// replacingPools returns the zone pools that still replace nodes. A provider that restarts during an
+// upgrade, as its own node is upgraded too, reports the pool as upgraded while AKS still works on it.
+// So the nodes tell: one has the old version, or AKS marks it as part of an upgrade.
 func (g azureZoneGenerator) replacingPools() map[string]bool {
 	nodes := g.required[ZoneNodesKey]
 	pools := drainingPools(nodes, "", nil)
+	for _, node := range nodes {
+		if node.Resource != nil && node.Resource.GetAnnotations()[azureScaleDownDisabledReason] == azureUpgradeReason {
+			pools[node.Resource.GetLabels()[zonePoolAnnotation]] = true
+		}
+	}
 	for _, observed := range g.observed {
 		if observed.Resource == nil || observed.Resource.GetKind() != azureNodePoolKind {
 			continue

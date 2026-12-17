@@ -538,7 +538,7 @@ func TestAzureNodePoolHeldUntilAnotherIsUpgraded(t *testing.T) {
 	required := azureRequired()
 	_ = unstructured.SetNestedField(required[ClusterKey][0].Resource.Object, "1.35", "status", "atProvider", "kubernetesVersion")
 	observed := azureObserved(t, azurePool("first", size), azurePool("second", size))
-	// the provider reports the new version as soon as the upgrade of the first pool starts
+	// the provider restarted during the upgrade of the first pool, and reports the new version
 	first := observed[resource.Name(firstKey)].Resource
 	for _, path := range [][]string{{"spec", "forProvider", "orchestratorVersion"}, {"status", "atProvider", "orchestratorVersion"}} {
 		_ = unstructured.SetNestedField(first.Object, "1.35", path...)
@@ -551,12 +551,18 @@ func TestAzureNodePoolHeldUntilAnotherIsUpgraded(t *testing.T) {
 	}
 	for name, tt := range map[string]struct {
 		kubelet string
+		marked  bool
 		want    string
 	}{
-		"a node left on the old version": {kubelet: "v1.34.9", want: "1.34"},
-		"every node upgraded":            {kubelet: "v1.35.2", want: "1.35"},
+		"a node left on the old version":      {kubelet: "v1.34.9", want: "1.34"},
+		"a node AKS marks as being upgraded":  {kubelet: "v1.35.2", marked: true, want: "1.34"},
+		"every node upgraded and none marked": {kubelet: "v1.35.2", want: "1.35"},
 	} {
-		required[ZoneNodesKey] = []resource.Required{node(firstKey, "v1.35.2"), node(firstKey, tt.kubelet), node(secondKey, "v1.34.9")}
+		last := node(firstKey, tt.kubelet)
+		if tt.marked {
+			last.Resource.SetAnnotations(map[string]string{azureScaleDownDisabledReason: azureUpgradeReason})
+		}
+		required[ZoneNodesKey] = []resource.Required{node(firstKey, "v1.35.2"), last, node(secondKey, "v1.34.9")}
 		pools := azureNodePools(t, required, observed, azurePool("first", size), azurePool("second", size))
 		if got := nestedString(pools[secondKey].Object, "spec", "forProvider", "orchestratorVersion"); got != tt.want {
 			t.Errorf("%s in the first pool: the second has version %s, want %s", name, got, tt.want)
