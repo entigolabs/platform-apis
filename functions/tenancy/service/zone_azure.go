@@ -27,6 +27,8 @@ const (
 	// the AKS default
 	azureNodePoolMaxSurge = "10%"
 
+	azureNodePoolKind = "KubernetesClusterNodePool"
+
 	// AKS labels every node with its node pool's name
 	azureNodePoolLabel = "kubernetes.azure.com/agentpool"
 
@@ -101,7 +103,7 @@ func (g azureZoneGenerator) generateNodePools() (map[string]client.Object, error
 		fields:   azureNodePoolRolloutFields,
 		removals: true,
 		busy:     g.hasDeletingNodeGroups(),
-		draining: drainingPools(g.required[ZoneNodesKey], "", nil),
+		draining: g.replacingPools(),
 	}.apply(objs, candidates)
 	return objs, nil
 }
@@ -146,6 +148,32 @@ func (g azureZoneGenerator) getNodePoolCandidate(pool v1alpha1.Pool) (*nodePoolC
 	size := min(max(float64(toInt64(nodeCount)), spec.minSize, 1), spec.maxSize)
 	_ = unstructured.SetNestedField(np.Object, size, "spec", "initProvider", "nodeCount")
 	return &candidate, nil
+}
+
+// replacingPools returns the zone pools that still replace nodes. During an upgrade the provider reports
+// the new version before the nodes have it, and between two nodes none is drained.
+func (g azureZoneGenerator) replacingPools() map[string]bool {
+	nodes := g.required[ZoneNodesKey]
+	pools := drainingPools(nodes, "", nil)
+	for _, observed := range g.observed {
+		if observed.Resource == nil || observed.Resource.GetKind() != azureNodePoolKind {
+			continue
+		}
+		name := observed.Resource.GetAnnotations()[externalNameAnnotation]
+		version := nestedString(observed.Resource.Object, "spec", forProviderSpecSection, "orchestratorVersion")
+		for _, node := range nodes {
+			if isNodeOf(node, name) && !runsVersion(node.Resource, version) {
+				pools[node.Resource.GetLabels()[zonePoolAnnotation]] = true
+			}
+		}
+	}
+	return pools
+}
+
+// runsVersion reports whether the node runs version, which may leave out the patch version.
+func runsVersion(node *unstructured.Unstructured, version string) bool {
+	kubelet := strings.TrimPrefix(nestedString(node.Object, "status", "nodeInfo", "kubeletVersion"), "v")
+	return kubelet == "" || version == "" || kubelet == version || strings.HasPrefix(kubelet, version+".")
 }
 
 // isEmpty reports whether the cluster has no node of the AKS node pool, nor of the temporary one that
@@ -332,7 +360,7 @@ func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool, spec azurePoolSpec, 
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "containerservice.azure.m.upbound.io/v1beta1",
-		"kind":       "KubernetesClusterNodePool",
+		"kind":       azureNodePoolKind,
 		"metadata": map[string]any{
 			"name":        name,
 			"namespace":   g.env.AzureProvider,

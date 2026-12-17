@@ -532,6 +532,38 @@ func TestAzureNodePoolHeldWhileAnotherDrains(t *testing.T) {
 	}
 }
 
+func TestAzureNodePoolHeldUntilAnotherIsUpgraded(t *testing.T) {
+	size := values("instance-type", "Standard_D2s_v6")
+	firstKey, secondKey := GetAzureNodePoolKey("first", false), GetAzureNodePoolKey("second", false)
+	required := azureRequired()
+	_ = unstructured.SetNestedField(required[ClusterKey][0].Resource.Object, "1.35", "status", "atProvider", "kubernetesVersion")
+	observed := azureObserved(t, azurePool("first", size), azurePool("second", size))
+	// the provider reports the new version as soon as the upgrade of the first pool starts
+	first := observed[resource.Name(firstKey)].Resource
+	for _, path := range [][]string{{"spec", "forProvider", "orchestratorVersion"}, {"status", "atProvider", "orchestratorVersion"}} {
+		_ = unstructured.SetNestedField(first.Object, "1.35", path...)
+	}
+	node := func(key, kubelet string) resource.Required {
+		np := observed[resource.Name(key)].Resource
+		n := azureNode(np.GetName(), np.GetAnnotations()[externalNameAnnotation], "True")
+		_ = unstructured.SetNestedField(n.Resource.Object, kubelet, "status", "nodeInfo", "kubeletVersion")
+		return n
+	}
+	for name, tt := range map[string]struct {
+		kubelet string
+		want    string
+	}{
+		"a node left on the old version": {kubelet: "v1.34.9", want: "1.34"},
+		"every node upgraded":            {kubelet: "v1.35.2", want: "1.35"},
+	} {
+		required[ZoneNodesKey] = []resource.Required{node(firstKey, "v1.35.2"), node(firstKey, tt.kubelet), node(secondKey, "v1.34.9")}
+		pools := azureNodePools(t, required, observed, azurePool("first", size), azurePool("second", size))
+		if got := nestedString(pools[secondKey].Object, "spec", "forProvider", "orchestratorVersion"); got != tt.want {
+			t.Errorf("%s in the first pool: the second has version %s, want %s", name, got, tt.want)
+		}
+	}
+}
+
 func TestAzureCapacityTypeChangeReplacesNodePool(t *testing.T) {
 	// the VM size changes in the same edit, which must not reach the old node pool
 	pool := func(capacityType, vmSize string) v1alpha1.Pool {
