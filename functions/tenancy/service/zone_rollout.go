@@ -40,12 +40,17 @@ var (
 	awsNodeGroupForceNewFields = []string{"instanceTypes", "capacityType", "amiType", awsNodeGroupSubnetIDsField}
 	// OKE applies these to existing nodes only through node cycling, otherwise to new nodes.
 	ociNodePoolRolloutFields = []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}
+	// AKS replaces the nodes for these, by an upgrade or through the temporary pool.
+	azureNodePoolRolloutFields = []string{"orchestratorVersion", "osSku", "vmSize", "vnetSubnetId", "zones"}
 )
 
 type nodePoolRollout struct {
 	log logging.Logger
 	// fields under spec.forProvider whose change replaces nodes
 	fields []string
+	// whether removing one of the fields replaces nodes too. Only for resources without late
+	// initialization, whose spec holds no fields the provider filled in.
+	removals bool
 	// status.atProvider field holding the cloud lifecycle state
 	stateField string
 	// status.atProvider field listing the pool's instances with their stateField, if reported
@@ -64,6 +69,12 @@ type nodePoolCandidate struct {
 	observed *unstructured.Unstructured
 	// NodeGroups of the same pool that desired replaces, kept until desired has settled
 	replaced map[string]replacedNodePool
+	// desired has no node yet that could take over from the replaced ones
+	awaitingNodes bool
+	// the pool should have nodes, but has none. Other pools keep theirs until it gets one.
+	lacksNodes bool
+	// the pool has no nodes to lose, so its change doesn't wait for other pools
+	empty bool
 }
 
 type replacedNodePool struct {
@@ -74,7 +85,7 @@ type replacedNodePool struct {
 // apply adds the candidates to objs so that at most one existing pool replaces its nodes at a time.
 // A change is released only while no other pool is unsettled; held pools keep their observed values
 // for the rollout fields. A pool's own unsettled state doesn't hold its change, so a failed rollout
-// can be fixed. New pools are created right away as they don't replace nodes.
+// can be fixed. New pools are created, and empty ones changed, right away as they don't replace nodes.
 func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodePoolCandidate) {
 	gate := rolloutGate{unsettled: make([]bool, len(candidates)), held: r.busy || r.drainingWithout(candidates)}
 	dropReplaced := make([]bool, len(candidates))
@@ -100,8 +111,8 @@ func (r nodePoolRollout) apply(objs map[string]client.Object, candidates []nodeP
 // NodeGroups it replaces can be dropped as the replacement has settled.
 func (r nodePoolRollout) inspect(candidate nodePoolCandidate) (unsettled, dropReplaced bool) {
 	if candidate.observed != nil {
-		unsettled = !r.isSettled(candidate.observed)
-		return unsettled, !unsettled && len(candidate.replaced) > 0
+		settled := !candidate.awaitingNodes && r.isSettled(candidate.observed)
+		return !settled || candidate.lacksNodes, settled && len(candidate.replaced) > 0
 	}
 	for _, replaced := range candidate.replaced {
 		if !r.isSettled(replaced.observed) {
@@ -145,7 +156,7 @@ func (r nodePoolRollout) applyCandidate(objs map[string]client.Object, candidate
 	case candidate.observed == nil && len(candidate.replaced) == 0:
 		objs[candidate.key] = candidate.desired
 	case candidate.observed == nil:
-		if !gate.release(i) {
+		if !candidate.empty && !gate.release(i) {
 			r.log.Debug("Holding node group replacement until the previous rollout finishes", "resource", candidate.key)
 			return
 		}
@@ -153,7 +164,7 @@ func (r nodePoolRollout) applyCandidate(objs map[string]client.Object, candidate
 		objs[candidate.key] = candidate.desired
 	default:
 		if !r.isApplied(candidate.desired, candidate.observed) {
-			if gate.release(i) {
+			if candidate.empty || gate.release(i) {
 				r.log.Debug("Rolling out node pool", "resource", candidate.key)
 			} else {
 				r.log.Debug("Holding node pool update until the previous rollout finishes", "resource", candidate.key)
@@ -189,7 +200,8 @@ func (g *rolloutGate) release(i int) bool {
 }
 
 func (r nodePoolRollout) isApplied(desired, observed *unstructured.Unstructured) bool {
-	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath)
+	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath) &&
+		(!r.removals || !fieldsRemoved(desired, observed, r.fields, forProviderPath, forProviderPath))
 }
 
 func (r nodePoolRollout) hold(desired, observed *unstructured.Unstructured) {
@@ -202,7 +214,8 @@ func (r nodePoolRollout) isSettled(observed *unstructured.Unstructured) bool {
 	if state := nestedString(observed.Object, "status", atProviderStatusSection, r.stateField); state != "" && state != nodePoolActiveState {
 		return false
 	}
-	if !fieldsContained(observed, observed, r.fields, forProviderPath, atProviderPath) {
+	if !fieldsContained(observed, observed, r.fields, forProviderPath, atProviderPath) ||
+		(r.removals && fieldsRemoved(observed, observed, r.fields, forProviderPath, atProviderPath)) {
 		return false
 	}
 	if !r.nodesSettled(observed) {
@@ -297,6 +310,29 @@ func fieldsContained(from, to *unstructured.Unstructured, fields, fromPath, toPa
 		}
 	}
 	return true
+}
+
+// fieldsRemoved reports whether a field not set under fromPath in from still has a value under toPath in to.
+func fieldsRemoved(from, to *unstructured.Unstructured, fields, fromPath, toPath []string) bool {
+	for _, field := range fields {
+		if _, found, _ := unstructured.NestedFieldNoCopy(from.Object, append(slices.Clone(fromPath), field)...); found {
+			continue
+		}
+		switch value, _, _ := unstructured.NestedFieldNoCopy(to.Object, append(slices.Clone(toPath), field)...); v := value.(type) {
+		case nil:
+		case string:
+			if v != "" {
+				return true
+			}
+		case []any:
+			if len(v) > 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // copyFields sets the spec.forProvider fields of desired that differ from observed to the observed

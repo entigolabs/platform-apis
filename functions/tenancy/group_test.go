@@ -1304,3 +1304,43 @@ func TestOCIZoneRequiresRoleGrantsOnlyWhenAuthzIsOn(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureZoneReadsTheObserversInTheProviderNamespace(t *testing.T) {
+	xr := composite.New()
+	if err := json.Unmarshal([]byte(authzZoneJson), &xr.Object); err != nil {
+		t.Fatal(err)
+	}
+	required := map[string][]resource.Required{
+		base.EnvironmentKey: {{Resource: &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "apiextensions.crossplane.io/v1beta1",
+			"kind":       "EnvironmentConfig",
+			"metadata":   map[string]any{"name": environmentName},
+			"data": map[string]any{
+				"azureProvider":     "crossplane-azure",
+				"argoCDNamespace":   "argocd",
+				"cluster":           "aks",
+				"computeSubnetType": "private",
+				"podSecurity":       "baseline",
+				"namespaceRole":     map[string]any{"rules": []any{}},
+			},
+		}}}},
+	}
+	g := &GroupImpl{cloudProvider: apis.CloudProviderAzure}
+	selectors, err := g.GetRequiredResources(xr, required)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, kind := range map[string]string{service.ClusterKey: "KubernetesCluster", service.SubnetsKey: "Subnet",
+		service.NodeGroupsKey: "KubernetesClusterNodePool"} {
+		selector := selectors[key]
+		if selector == nil || selector.Kind != kind || selector.Namespace == nil || *selector.Namespace != "crossplane-azure" {
+			t.Errorf("%s selector = %v, want %s in namespace crossplane-azure", key, selector, kind)
+		}
+	}
+	if got := selectors[service.NodeGroupsKey].GetMatchLabels().GetLabels()["crossplane.io/composite"]; got != xr.GetName() {
+		t.Errorf("node pools of Zone %q are read, want %q", got, xr.GetName())
+	}
+	if _, ok := selectors[service.SecurityGroupKey]; ok {
+		t.Error("Azure has no node security group to read")
+	}
+}

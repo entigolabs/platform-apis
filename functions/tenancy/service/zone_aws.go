@@ -339,9 +339,9 @@ func (g awsZoneGenerator) observedNodeGroups(poolName string) map[string]*unstru
 	return groups
 }
 
-// hasDeletingNodeGroups reports whether a NodeGroup of the zone is being deleted. Crossplane stops
-// observing a NodeGroup once it's removed from desired, while EKS still drains its nodes.
-func (g awsZoneGenerator) hasDeletingNodeGroups() bool {
+// hasDeletingNodeGroups reports whether a NodeGroup of the zone, or an AKS node pool, is being deleted.
+// Crossplane stops observing it once it's removed from desired, while its nodes are still drained.
+func (g zoneGenerator) hasDeletingNodeGroups() bool {
 	for _, ng := range g.required[NodeGroupsKey] {
 		if ng.Resource != nil && ng.Resource.GetDeletionTimestamp() != nil {
 			return true

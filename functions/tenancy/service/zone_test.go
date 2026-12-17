@@ -423,7 +423,7 @@ func chartDefaultRules(t *testing.T) []rbacv1.PolicyRule {
 }
 
 func TestValidateNamespaceRoleRules(t *testing.T) {
-	env := apis.Environment{AWSProvider: "crossplane-aws", VPC: "vpc"}
+	env := apis.Environment{AWSProvider: "crossplane-aws", VPC: "vpc", SecurityGroup: "node"}
 	if err := env.ValidateFor(apis.CloudProviderAWS, apis.Authz{}); err == nil {
 		t.Error("missing namespaceRole.rules must be rejected")
 	}
@@ -615,7 +615,7 @@ func TestNodeSelectorPolicies(t *testing.T) {
 }
 
 func TestValidateWithAuthzNeedsTheOrganizationNotTheNamespaceRole(t *testing.T) {
-	env := apis.Environment{AWSProvider: "crossplane-aws", VPC: "vpc"}
+	env := apis.Environment{AWSProvider: "crossplane-aws", VPC: "vpc", SecurityGroup: "node"}
 	if err := env.ValidateFor(apis.CloudProviderAWS, apis.Authz{Grants: true, Organization: "jev"}); err != nil {
 		t.Errorf("with authz on namespaceRole is not read and must not be required: %v", err)
 	}
