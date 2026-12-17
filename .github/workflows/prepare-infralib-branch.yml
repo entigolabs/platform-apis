@@ -50,6 +50,7 @@ jobs:
         with:
           repository: ${{ env.INFRALIB_REPO }}
           token: ${{ secrets.INFRALIB_PAT }}
+          ref: rmit-59-azure-support
           path: infralib
 
       - name: Setup Helm
