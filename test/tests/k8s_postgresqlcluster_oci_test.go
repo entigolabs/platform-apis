@@ -2,6 +2,7 @@ package test
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -173,7 +174,14 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 				waitFieldEquals(t, ns, "secret", PostgreSQLClusterSecret, ".data.password",
 					base64.StdEncoding.EncodeToString([]byte(password)), 30, 10*time.Second)
 				_, err = retry.DoWithRetryE(t, "connect with the edited password", 18, 20*time.Second, func() (string, error) {
-					return "", postgreSQLClusterConnectE(t, cluster, ns)
+					// A refused password fails the client Pod, which postgreSQLClusterConnectE reports as
+					// fatal. Here it only means OCI has not applied the password yet, so keep retrying.
+					err := postgreSQLClusterConnectE(t, cluster, ns)
+					var fatal retry.FatalError
+					if errors.As(err, &fatal) {
+						return "", fatal.Underlying
+					}
+					return "", err
 				})
 				require.NoError(t, err)
 			})
