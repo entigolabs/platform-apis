@@ -20,7 +20,7 @@ import (
 // name exactly those environments. aws_biz runs every suite with zone access
 // from roleMapping groups; aws_pri runs the zone suite with zone access from
 // RoleGrants (authz.enabled), the other suites need what only aws_biz has.
-// oracle_biz runs the OCI Zone test.
+// oracle_biz runs the OCI Zone test and azure_biz the Azure one.
 func TestPlatformApis(t *testing.T) {
 	env.RunEach(t, map[string]env.TestFunc{
 		"aws_biz": func(t *testing.T, e *env.Environment) {
@@ -34,6 +34,8 @@ func TestPlatformApis(t *testing.T) {
 		},
 		"oracle_biz": testPlatformApisOCI,
 		"oracle_pri": func(t *testing.T, e *env.Environment) { t.Skip("the OCI Zone test runs on oracle_biz only") },
+		"azure_biz":  testPlatformApisAzure,
+		"azure_pri":  func(t *testing.T, e *env.Environment) { t.Skip("the Azure Zone test runs on azure_biz only") },
 	})
 }
 

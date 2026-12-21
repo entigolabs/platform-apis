@@ -23,7 +23,7 @@ import (
 type rolloutTarget struct {
 	// kind of the managed resource that runs a pool's nodes
 	kind string
-	// status.atProvider field with the cloud lifecycle state
+	// status.atProvider field with the cloud lifecycle state, if reported
 	stateField string
 	// spec.forProvider fields that status.atProvider only shows once their rollout has finished
 	fields []string
@@ -36,6 +36,7 @@ var (
 		fields: []string{"launchTemplate", "version", "releaseVersion"}}
 	ociRolloutTarget = rolloutTarget{kind: OCINodePoolKind, stateField: "state", nodesField: "nodes",
 		fields: []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}}
+	azureRolloutTarget = rolloutTarget{kind: AzureNodePoolKind, fields: []string{"orchestratorVersion", "osSku", "vmSize"}}
 )
 
 type rolloutZoneData struct {
@@ -153,8 +154,10 @@ func unsettledReason(target rolloutTarget, item rolloutObject) string {
 	if !item.condition("Ready") || !item.condition("Synced") {
 		return "not Ready and Synced"
 	}
-	if state, _ := item.Status.AtProvider[target.stateField].(string); state != "ACTIVE" {
-		return "state " + state
+	if target.stateField != "" {
+		if state, _ := item.Status.AtProvider[target.stateField].(string); state != "ACTIVE" {
+			return "state " + state
+		}
 	}
 	for _, field := range target.fields {
 		desired, found := item.Spec.ForProvider[field]
