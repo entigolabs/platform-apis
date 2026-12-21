@@ -31,8 +31,20 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	}
 	t.Cleanup(func() { cleanupPostgreSQLClusterOCI(t, cluster, ns) })
 
+	// The Zone stays between runs, so only a first run waits for its node.
+	t.Run("zone", func(t *testing.T) {
+		applyTemplate(t, cluster, OCIZoneTemplate,
+			rolloutZoneData{Name: PostgreSQLClusterZoneName, MemoryGB: OCIZoneMemoryGB, Pools: []string{OCIZonePool}})
+		waitSyncedAndReady(t, cluster, ZoneKind, PostgreSQLClusterZoneName, 60, 10*time.Second)
+		waitSyncedAndReadyByLabel(t, cluster, OCINodePoolKind, PostgreSQLClusterZoneName, 60, 10*time.Second)
+		waitZoneNodesReady(t, cluster, PostgreSQLClusterZoneName)
+	})
+	if t.Failed() {
+		return
+	}
+
 	applyFile(t, cluster, "./templates/postgresqlcluster_oci.yaml")
-	waitNamespacePoliciesReady(t, cluster, OCIZoneName, PostgreSQLClusterNamespace)
+	waitNamespacePoliciesReady(t, cluster, PostgreSQLClusterZoneName, PostgreSQLClusterNamespace)
 
 	t.Run("refused-fields", func(t *testing.T) { testPostgreSQLClusterRefusals(t, ns) })
 	t.Run("deletion-protected", func(t *testing.T) {

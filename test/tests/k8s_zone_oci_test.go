@@ -13,7 +13,7 @@ import (
 
 // testPlatformApisOCI creates a Zone with one OKE node pool and a namespace pinned to it, and
 // checks that a Pod in the namespace runs on a node of that pool. The PostgreSQLCluster suite runs
-// once the Zone is ready, as a team's workload in it.
+// alongside, in a Zone of its own.
 func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 	c := k8s.Connect(t, e)
 	cluster, _ := setupKubectlClients(c.Context, e.Prefix)
@@ -31,7 +31,7 @@ func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 
 	t.Run("zone", func(t *testing.T) {
 		applyTemplate(t, cluster, OCIZoneTemplate,
-			rolloutZoneData{Name: OCIZoneName, MemoryGB: ociZoneMemoryGB(t, cluster), Pools: OCIZonePools})
+			rolloutZoneData{Name: OCIZoneName, MemoryGB: ociZoneMemoryGB(t, cluster), Pools: OCIZonePools, Default: true})
 		waitSyncedAndReady(t, cluster, ZoneKind, OCIZoneName, 60, 10*time.Second)
 		waitSyncedAndReadyByLabel(t, cluster, OCINodePoolKind, OCIZoneName, 60, 10*time.Second)
 		waitZoneNodesReady(t, cluster, OCIZoneName)
@@ -40,39 +40,46 @@ func testPlatformApisOCI(t *testing.T, e *env.Environment) {
 		return
 	}
 
-	if cfg.Has("postgresqlcluster") {
-		t.Run("postgresqlcluster", func(t *testing.T) { testPostgreSQLClusterOCI(t, cluster) })
-	}
-	if !cfg.Has("zone") {
-		return
-	}
-
-	t.Run("pod-on-pool", func(t *testing.T) {
-		applyFile(t, cluster, "./templates/oci_zone_namespace.yaml")
-		waitNamespacePoliciesReady(t, cluster, OCIZoneName, OCIZoneNamespace)
-		if t.Failed() {
+	t.Run("parallel-tests", func(t *testing.T) {
+		if cfg.Has("postgresqlcluster") {
+			t.Run("postgresqlcluster", func(t *testing.T) {
+				t.Parallel()
+				testPostgreSQLClusterOCI(t, cluster)
+			})
+		}
+		if !cfg.Has("zone") {
 			return
 		}
-		applyFile(t, cluster, "./templates/oci_zone_pod.yaml")
-		nsOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, OCIZoneNamespace)
-		zonePool := OCIZoneName + "-" + OCIZonePool
+		t.Run("zone", func(t *testing.T) {
+			t.Parallel()
+			t.Run("pod-on-pool", func(t *testing.T) {
+				applyFile(t, cluster, "./templates/oci_zone_namespace.yaml")
+				waitNamespacePoliciesReady(t, cluster, OCIZoneName, OCIZoneNamespace)
+				if t.Failed() {
+					return
+				}
+				applyFile(t, cluster, "./templates/oci_zone_pod.yaml")
+				nsOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, OCIZoneNamespace)
+				zonePool := OCIZoneName + "-" + OCIZonePool
 
-		testPodsRunning(t, nsOpts, OCIZonePodName)
-		testPodNodeSelector(t, nsOpts, OCIZonePodName, "tenancy.entigo.com/zone-pool", zonePool)
+				testPodsRunning(t, nsOpts, OCIZonePodName)
+				testPodNodeSelector(t, nsOpts, OCIZonePodName, "tenancy.entigo.com/zone-pool", zonePool)
 
-		pod, err := terrak8s.GetPodE(t, nsOpts, OCIZonePodName)
-		require.NoError(t, err)
-		nodePool, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "node", pod.Spec.NodeName,
-			"-o", `jsonpath={.metadata.labels.tenancy\.entigo\.com/zone-pool}`)
-		require.NoError(t, err)
-		require.Equal(t, zonePool, nodePool, "pod %s/%s runs on node %s outside pool %s",
-			OCIZoneNamespace, OCIZonePodName, pod.Spec.NodeName, zonePool)
-	})
-	if t.Failed() {
-		return
-	}
+				pod, err := terrak8s.GetPodE(t, nsOpts, OCIZonePodName)
+				require.NoError(t, err)
+				nodePool, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "node", pod.Spec.NodeName,
+					"-o", `jsonpath={.metadata.labels.tenancy\.entigo\.com/zone-pool}`)
+				require.NoError(t, err)
+				require.Equal(t, zonePool, nodePool, "pod %s/%s runs on node %s outside pool %s",
+					OCIZoneNamespace, OCIZonePodName, pod.Spec.NodeName, zonePool)
+			})
+			if t.Failed() {
+				return
+			}
 
-	t.Run("rollout", func(t *testing.T) {
-		testOCIZoneRollout(t, context.Background(), cluster)
+			t.Run("rollout", func(t *testing.T) {
+				testOCIZoneRollout(t, context.Background(), cluster)
+			})
+		})
 	})
 }

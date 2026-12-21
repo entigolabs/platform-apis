@@ -2,7 +2,12 @@
 apiVersion: tenancy.entigo.com/v1alpha1
 kind: Zone
 metadata:
-  name: oci
+  name: {{ .Name }}
+{{- if .Default }}
+  # with a second Zone, a Namespace without a zone label only gets one from the default Zone
+  labels:
+    tenancy.entigo.com/default-zone: "true"
+{{- end }}
 spec:
   pools:
 {{- range .Pools }}
