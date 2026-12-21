@@ -2,6 +2,7 @@ package test
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,8 +32,20 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	}
 	t.Cleanup(func() { cleanupPostgreSQLClusterOCI(t, cluster, ns) })
 
+	// The Zone stays between runs, so only a first run waits for its node.
+	t.Run("zone", func(t *testing.T) {
+		applyTemplate(t, cluster, OCIZoneTemplate,
+			rolloutZoneData{Name: PostgreSQLClusterZoneName, MemoryGB: OCIZoneMemoryGB, Pools: []string{OCIZonePool}})
+		waitSyncedAndReady(t, cluster, ZoneKind, PostgreSQLClusterZoneName, 60, 10*time.Second)
+		waitSyncedAndReadyByLabel(t, cluster, OCINodePoolKind, PostgreSQLClusterZoneName, 60, 10*time.Second)
+		waitZoneNodesReady(t, cluster, PostgreSQLClusterZoneName)
+	})
+	if t.Failed() {
+		return
+	}
+
 	applyFile(t, cluster, "./templates/postgresqlcluster_oci.yaml")
-	waitNamespacePoliciesReady(t, cluster, OCIZoneName, PostgreSQLClusterNamespace)
+	waitNamespacePoliciesReady(t, cluster, PostgreSQLClusterZoneName, PostgreSQLClusterNamespace)
 
 	t.Run("refused-fields", func(t *testing.T) { testPostgreSQLClusterRefusals(t, ns) })
 	t.Run("deletion-protected", func(t *testing.T) {
@@ -111,69 +124,88 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	// The provider's status can trail OCI by its poll interval, about 10 minutes, after a change.
 	const statusRetries = 90
 
-	t.Run("high-availability", func(t *testing.T) {
-		patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":true}}`)
-		waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "true", 90, 10*time.Second)
-		waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
-		testPostgreSQLClusterConnect(t, cluster, ns)
+	// The provider applies changes made while it is busy with another once that one is done, so the
+	// backup and referenced-config changes run alongside the rest. Passwords follow the
+	// high-availability switch, which keeps a password reset from leaving the DB system out of sync,
+	// and users and databases follow both, as a failover or a password change breaks their
+	// connections.
+	t.Run("parallel-tests", func(t *testing.T) {
+		t.Run("availability-passwords-users", func(t *testing.T) {
+			t.Parallel()
+			t.Run("high-availability", func(t *testing.T) {
+				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":true}}`)
+				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "true", 90, 10*time.Second)
+				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
+				testPostgreSQLClusterConnect(t, cluster, ns)
 
-		patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":false}}`)
-		waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "false", 90, 10*time.Second)
-		waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
-		testPostgreSQLClusterConnect(t, cluster, ns)
-	})
+				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":false}}`)
+				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "false", 90, 10*time.Second)
+				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
+				testPostgreSQLClusterConnect(t, cluster, ns)
+			})
 
-	t.Run("backups", func(t *testing.T) {
-		for _, step := range []struct{ days, field, want string }{
-			{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
-		} {
-			patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
-			waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, statusRetries)
-		}
-	})
+			t.Run("password-kept", func(t *testing.T) {
+				// A deleted password Secret is restored from the admin Secret, so the password does not change.
+				before := getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password")
+				secrets, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "secret", "-o", "name")
+				require.NoError(t, err)
+				var passwordSecret string
+				for _, s := range strings.Fields(secrets) {
+					if strings.HasPrefix(s, "secret/"+PostgreSQLClusterName+"-admin-password-") {
+						passwordSecret = strings.TrimPrefix(s, "secret/")
+					}
+				}
+				require.NotEmpty(t, passwordSecret, "the password Secret was not found")
+				_, err = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "secret", passwordSecret)
+				require.NoError(t, err)
+				waitFieldEquals(t, ns, "secret", passwordSecret, ".data.password", before, 30, 10*time.Second)
+				require.Equal(t, before, getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password"))
+				testPostgreSQLClusterConnect(t, cluster, ns)
+			})
 
-	t.Run("referenced-config", func(t *testing.T) {
-		// Only the referenced PostgreSQLOCIConfig changes; the cluster itself stays as it is.
-		patch(t, PostgreSQLOCIConfigKind, PostgreSQLClusterName, `{"spec":{"backupStartHourUTC":4}}`)
-		waitFieldEquals(t, ns, OCIDBSystemKind, db, backupPolicy+".backupStart", "04:00", statusRetries, 10*time.Second)
-	})
+			t.Run("password-edited", func(t *testing.T) {
+				// An edited password reaches the admin Secret at once and OCI once the provider is done with
+				// any backup change in flight, still before its next poll, about 10 minutes later.
+				passwordSecret := strings.TrimPrefix(firstSecret(t, ns, PostgreSQLClusterName+"-admin-password-"), "secret/")
+				password := fmt.Sprintf("Edited-%d-x", time.Now().UnixNano())
+				_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "patch", "secret", passwordSecret, "--type=merge",
+					"-p", fmt.Sprintf(`{"stringData":{"password":%q}}`, password))
+				require.NoError(t, err)
+				waitFieldEquals(t, ns, "secret", PostgreSQLClusterSecret, ".data.password",
+					base64.StdEncoding.EncodeToString([]byte(password)), 30, 10*time.Second)
+				_, err = retry.DoWithRetryE(t, "connect with the edited password", 18, 20*time.Second, func() (string, error) {
+					// A refused password fails the client Pod, which postgreSQLClusterConnectE reports as
+					// fatal. Here it only means OCI has not applied the password yet, so keep retrying.
+					err := postgreSQLClusterConnectE(t, cluster, ns)
+					var fatal retry.FatalError
+					if errors.As(err, &fatal) {
+						return "", fatal.Underlying
+					}
+					return "", err
+				})
+				require.NoError(t, err)
+			})
 
-	t.Run("password-kept", func(t *testing.T) {
-		// A deleted password Secret is restored from the admin Secret, so the password does not change.
-		before := getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password")
-		secrets, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "get", "secret", "-o", "name")
-		require.NoError(t, err)
-		var passwordSecret string
-		for _, s := range strings.Fields(secrets) {
-			if strings.HasPrefix(s, "secret/"+PostgreSQLClusterName+"-admin-password-") {
-				passwordSecret = strings.TrimPrefix(s, "secret/")
-			}
-		}
-		require.NotEmpty(t, passwordSecret, "the password Secret was not found")
-		_, err = terrak8s.RunKubectlAndGetOutputE(t, ns, "delete", "secret", passwordSecret)
-		require.NoError(t, err)
-		waitFieldEquals(t, ns, "secret", passwordSecret, ".data.password", before, 30, 10*time.Second)
-		require.Equal(t, before, getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password"))
-		testPostgreSQLClusterConnect(t, cluster, ns)
-	})
-
-	t.Run("password-edited", func(t *testing.T) {
-		// An edited password reaches the admin Secret at once and OCI within seconds, well before the
-		// provider's next poll, minutes later.
-		passwordSecret := strings.TrimPrefix(firstSecret(t, ns, PostgreSQLClusterName+"-admin-password-"), "secret/")
-		password := fmt.Sprintf("Edited-%d-x", time.Now().UnixNano())
-		_, err := terrak8s.RunKubectlAndGetOutputE(t, ns, "patch", "secret", passwordSecret, "--type=merge",
-			"-p", fmt.Sprintf(`{"stringData":{"password":%q}}`, password))
-		require.NoError(t, err)
-		waitFieldEquals(t, ns, "secret", PostgreSQLClusterSecret, ".data.password",
-			base64.StdEncoding.EncodeToString([]byte(password)), 30, 10*time.Second)
-		_, err = retry.DoWithRetryE(t, "connect with the edited password", 6, 20*time.Second, func() (string, error) {
-			return "", postgreSQLClusterConnectE(t, cluster, ns)
+			t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })
 		})
-		require.NoError(t, err)
+		t.Run("backups", func(t *testing.T) {
+			t.Parallel()
+			t.Run("retention", func(t *testing.T) {
+				for _, step := range []struct{ days, field, want string }{
+					{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
+				} {
+					patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
+					waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, statusRetries)
+				}
+			})
+		})
+		t.Run("referenced-config", func(t *testing.T) {
+			t.Parallel()
+			// Only the referenced PostgreSQLOCIConfig changes; the cluster itself stays as it is.
+			patch(t, PostgreSQLOCIConfigKind, PostgreSQLClusterName, `{"spec":{"backupStartHourUTC":4}}`)
+			waitFieldEquals(t, ns, OCIDBSystemKind, db, backupPolicy+".backupStart", "04:00", statusRetries, 10*time.Second)
+		})
 	})
-
-	t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })
 }
 
 // testPostgreSQLClusterObserve observes the suite's DB system from a second cluster.

@@ -140,6 +140,8 @@ const (
 
 	// ── PostgreSQLCluster on OCI ─────────────────────────────────────────────
 
+	// The suite's Zone of its own, so the OCI Zone's rollout never drains its client pods.
+	PostgreSQLClusterZoneName       = "oci-pg"
 	PostgreSQLClusterKind           = "postgresqlclusters.database.entigo.com"
 	PostgreSQLClusterNamespace      = "test-postgresqlcluster"
 	PostgreSQLClusterName           = "pgc-oci"

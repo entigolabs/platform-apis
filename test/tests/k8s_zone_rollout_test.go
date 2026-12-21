@@ -43,6 +43,7 @@ type rolloutZoneData struct {
 	Name, InstanceType, Revision string
 	MemoryGB                     int
 	Pools                        []string
+	Default                      bool
 }
 
 type rolloutObject struct {
@@ -457,12 +458,11 @@ func ociZoneMemoryGB(t *testing.T, cluster *terrak8s.KubectlOptions) int {
 }
 
 // testOCIZoneRollout covers OKE node cycling: it switches the memory of every pool of the OCI Zone,
-// which cycles their nodes. The OCI Zone is used instead of a Zone of its own, as a second Zone
-// besides infralib stops namespaces without a zone label from getting one.
+// which cycles their nodes.
 func testOCIZoneRollout(t *testing.T, ctx context.Context, cluster *terrak8s.KubectlOptions) {
 	zonePools := zonePoolNames(OCIZoneName, OCIZonePools)
 	initial := initialNodes(waitRolloutSettled(t, ctx, cluster, ociRolloutTarget, OCIZoneName, zonePools), zonePools)
-	data := rolloutZoneData{Name: OCIZoneName, MemoryGB: OCIZoneRolloutMemoryGB, Pools: OCIZonePools}
+	data := rolloutZoneData{Name: OCIZoneName, MemoryGB: OCIZoneRolloutMemoryGB, Pools: OCIZonePools, Default: true}
 	if ociZoneMemoryGB(t, cluster) == OCIZoneRolloutMemoryGB {
 		data.MemoryGB = OCIZoneMemoryGB
 	}
