@@ -188,7 +188,6 @@ jobs:
               - 'test/tests/templates/zone_test_application.yaml'
               - 'test/tests/templates/zone_rollout.yaml'
               - 'test/tests/templates/oci_zone*.yaml'
-              - 'test/tests/templates/azure_zone*.yaml'
               - 'test/tests/templates/a_test_application.yaml'
               - 'test/tests/templates/b_test_application.yaml'
 
