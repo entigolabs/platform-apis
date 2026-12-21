@@ -135,21 +135,6 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		testPostgreSQLClusterConnect(t, cluster, ns)
 	})
 
-	t.Run("backups", func(t *testing.T) {
-		for _, step := range []struct{ days, field, want string }{
-			{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
-		} {
-			patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
-			waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, statusRetries)
-		}
-	})
-
-	t.Run("referenced-config", func(t *testing.T) {
-		// Only the referenced PostgreSQLOCIConfig changes; the cluster itself stays as it is.
-		patch(t, PostgreSQLOCIConfigKind, PostgreSQLClusterName, `{"spec":{"backupStartHourUTC":4}}`)
-		waitFieldEquals(t, ns, OCIDBSystemKind, db, backupPolicy+".backupStart", "04:00", statusRetries, 10*time.Second)
-	})
-
 	t.Run("password-kept", func(t *testing.T) {
 		// A deleted password Secret is restored from the admin Secret, so the password does not change.
 		before := getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password")
@@ -185,7 +170,31 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		require.NoError(t, err)
 	})
 
-	t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })
+	// Users and databases only need the cluster Ready, which the DB system stays while OCI applies
+	// a backup change. The password steps update the DB system as well, so they run before.
+	t.Run("parallel-tests", func(t *testing.T) {
+		t.Run("db-system", func(t *testing.T) {
+			t.Parallel()
+			t.Run("backups", func(t *testing.T) {
+				for _, step := range []struct{ days, field, want string }{
+					{"14", ".retentionDays", "14"}, {"0", ".kind", "NONE"}, {"7", ".kind", "DAILY"},
+				} {
+					patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"backup":{"retentionDays":`+step.days+`}}}`)
+					waitDBSystemField(t, ns, db, backupPolicy+step.field, step.want, statusRetries)
+				}
+			})
+
+			t.Run("referenced-config", func(t *testing.T) {
+				// Only the referenced PostgreSQLOCIConfig changes; the cluster itself stays as it is.
+				patch(t, PostgreSQLOCIConfigKind, PostgreSQLClusterName, `{"spec":{"backupStartHourUTC":4}}`)
+				waitFieldEquals(t, ns, OCIDBSystemKind, db, backupPolicy+".backupStart", "04:00", statusRetries, 10*time.Second)
+			})
+		})
+		t.Run("users-and-databases", func(t *testing.T) {
+			t.Parallel()
+			testPostgreSQLClusterContents(t, cluster, ns)
+		})
+	})
 }
 
 // testPostgreSQLClusterObserve observes the suite's DB system from a second cluster.
