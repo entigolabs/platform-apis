@@ -107,17 +107,6 @@ const (
 	// the rollout test switches between the two
 	OCIZoneRolloutMemoryGB = 12
 
-	AzureNodePoolKind      = "kubernetesclusternodepools.containerservice.azure.m.upbound.io"
-	AzureProviderNamespace = "crossplane-azure"
-	AzureZoneName          = "azure"
-	AzureZonePool          = "default"
-	AzureZoneNamespace     = "azure1"
-	AzureZonePodName       = "azure1-pause"
-	AzureZoneTemplate      = "./templates/azure_zone.yaml"
-	AzureZoneVMSize        = "Standard_D2s_v6"
-	// the rollout test switches between the two
-	AzureZoneRolloutVMSize = "Standard_D4s_v6"
-
 	// ── Zone rollout ─────────────────────────────────────────────────────────
 
 	zoneLabelKey               = "tenancy.entigo.com/zone"
@@ -369,5 +358,4 @@ const (
 var (
 	ZoneRolloutPools = []string{"first", "second"}
 	OCIZonePools     = []string{OCIZonePool, "second"}
-	AzureZonePools   = []string{AzureZonePool, "second"}
 )
