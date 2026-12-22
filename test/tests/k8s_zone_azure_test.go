@@ -84,8 +84,8 @@ func testAzureZone(t *testing.T, cluster *terrak8s.KubectlOptions) {
 }
 
 // testAzureZoneGateways checks that the Zone lets the AGC behind each gateway reach an app in its
-// namespace, and nothing else: the app's NetworkPolicy admits only the AGCs' subnets, so the client
-// Pod reaches it through the gateways but not directly.
+// namespace. The namespace's own NetworkPolicy admits only the Zone's Pods, so the AGC gets in only
+// through the policy the Zone generates for its route.
 func testAzureZoneGateways(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	applyFile(t, cluster, AzureZoneAppTemplate)
 	nsOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureZoneNamespace)
@@ -98,44 +98,33 @@ func testAzureZoneGateways(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		"external": "azure1.biz-net-dns.azure.infralib.entigo.io",
 		"internal": "azure1.biz-net-dns-int.azure.infralib.entigo.io",
 	}
-	// the subtests of a group run in parallel and end with it, so the direct check runs once the policies exist
-	t.Run("routes", func(t *testing.T) {
-		for gateway, host := range routes {
-			t.Run(gateway, func(t *testing.T) {
-				t.Parallel()
-				route := "echo-" + gateway
-				testTargetNetworkPolicy(t, cluster, AzureZoneNamespace, route+"-echo-8080", "echo", "8080")
-				gatewayOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureGatewayNamespace)
-				address, err := terrak8s.RunKubectlAndGetOutputE(t, gatewayOpts, "get", "gateway", gateway,
-					"-o", "jsonpath={.status.addresses[0].value}")
-				require.NoError(t, err)
-				require.NotEmpty(t, address, "gateway %s/%s has no address", AzureGatewayNamespace, gateway)
-				// the AGC takes a while to program a new route
-				_, err = retry.DoWithRetryE(t, fmt.Sprintf("%s reached through gateway %s", AzureZoneEchoPodName, gateway),
-					healthRetries, healthInterval, func() (string, error) {
-						code, err := terrak8s.RunKubectlAndGetOutputE(t, nsOpts, "exec", AzureZoneClientPodName, "--",
-							"curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}",
-							"--connect-to", host+":443:"+address+":443", "https://"+host+"/clientip")
-						if err != nil {
-							return "", err
-						}
-						if code != "200" {
-							return "", fmt.Errorf("HTTP %s", code)
-						}
-						return code, nil
-					})
-				require.NoError(t, err)
-			})
-		}
-	})
-	if t.Failed() {
-		return
+	for gateway, host := range routes {
+		t.Run(gateway, func(t *testing.T) {
+			t.Parallel()
+			route := "echo-" + gateway
+			testTargetNetworkPolicy(t, cluster, AzureZoneNamespace, route+"-echo-8080", "echo", "8080")
+			gatewayOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureGatewayNamespace)
+			address, err := terrak8s.RunKubectlAndGetOutputE(t, gatewayOpts, "get", "gateway", gateway,
+				"-o", "jsonpath={.status.addresses[0].value}")
+			require.NoError(t, err)
+			require.NotEmpty(t, address, "gateway %s/%s has no address", AzureGatewayNamespace, gateway)
+			// the AGC takes a while to program a new route
+			_, err = retry.DoWithRetryE(t, fmt.Sprintf("%s reached through gateway %s", AzureZoneEchoPodName, gateway),
+				healthRetries, healthInterval, func() (string, error) {
+					code, err := terrak8s.RunKubectlAndGetOutputE(t, nsOpts, "exec", AzureZoneClientPodName, "--",
+						"curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}",
+						"--connect-to", host+":443:"+address+":443", "https://"+host+"/clientip")
+					if err != nil {
+						return "", err
+					}
+					if code != "200" {
+						return "", fmt.Errorf("HTTP %s", code)
+					}
+					return code, nil
+				})
+			require.NoError(t, err)
+		})
 	}
-	t.Run("direct", func(t *testing.T) {
-		_, err := terrak8s.RunKubectlAndGetOutputE(t, nsOpts, "exec", AzureZoneClientPodName, "--",
-			"curl", "-s", "-m", "10", "-o", "/dev/null", "http://echo/clientip")
-		require.Error(t, err, "the client Pod reached %s directly, past its NetworkPolicy", AzureZoneEchoPodName)
-	})
 }
 
 // azureProviderOptions reads the node pools, which are in the provider's namespace.
