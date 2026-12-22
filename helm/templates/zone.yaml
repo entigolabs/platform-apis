@@ -193,6 +193,12 @@ rules:
   resources: ["ingressclassparameters"]
   verbs: ["get", "watch", "list"]
 {{- end }}
+{{- if eq .Values.global.cloudProvider "azure" }}
+# the ALB controller names its resource in the singular
+- apiGroups: ["alb.networking.azure.io"]
+  resources: ["applicationloadbalancer"]
+  verbs: ["get", "watch", "list"]
+{{- end }}
 - apiGroups: ["metrics.k8s.io"]
   resources: ["nodes"]
   verbs: ["get", "watch", "list"]

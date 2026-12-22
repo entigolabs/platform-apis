@@ -59,6 +59,7 @@ const (
 	HTTPRouteKey                 = "HTTPRoutes"
 	GatewayKey                   = "Gateways"
 	LoadBalancerConfigurationKey = "LoadBalancerConfigurations"
+	ApplicationLoadBalancerKey   = "ApplicationLoadBalancers"
 
 	subnetTypeLabel        = "subnet-type"
 	externalNameAnnotation = "crossplane.io/external-name"
