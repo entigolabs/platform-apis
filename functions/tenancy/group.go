@@ -28,6 +28,7 @@ const (
 	ociIngressClassParamsApiVersion = "ingress.oraclecloud.com/v1beta1"
 	azureContainerServiceApiVersion = "containerservice.azure.m.upbound.io/v1beta1"
 	azureNetworkApiVersion          = "network.azure.m.upbound.io/v1beta1"
+	azureALBApiVersion              = "alb.networking.azure.io/v1"
 	infralibZone                    = "infralib"
 )
 
@@ -267,6 +268,12 @@ func azureSelectors(zoneName string, env apis.Environment) map[string]*fnv1.Reso
 			Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
 				"crossplane.io/composite": zoneName,
 			}}},
+		},
+		// the AGCs the ALB controller manages, to find the subnet a Gateway's or an Ingress's traffic comes from
+		service.ApplicationLoadBalancerKey: {
+			Kind:       "ApplicationLoadBalancer",
+			ApiVersion: azureALBApiVersion,
+			Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{}}},
 		},
 	}
 }

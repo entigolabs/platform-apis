@@ -117,6 +117,11 @@ const (
 	AzureZoneVMSize        = "Standard_D2s_v6"
 	// the rollout test switches between the two
 	AzureZoneRolloutVMSize = "Standard_D4s_v6"
+	// an app in the Zone namespace, reached through each gateway of azure_biz from a client Pod
+	AzureZoneAppTemplate   = "./templates/azure_zone_app.yaml"
+	AzureZoneClientPodName = "azure1-client"
+	AzureZoneEchoPodName   = "azure1-echo"
+	AzureGatewayNamespace  = "azure-gateway"
 
 	// ── Zone rollout ─────────────────────────────────────────────────────────
 

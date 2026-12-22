@@ -10,6 +10,7 @@ import (
 	"github.com/entigolabs/entigo-infralib-test/env"
 	"github.com/entigolabs/entigo-infralib-test/k8s"
 	terrak8s "github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/retry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,7 +25,8 @@ func testPlatformApisAzure(t *testing.T, e *env.Environment) {
 }
 
 // testAzureZone creates a Zone with two AKS node pools and a namespace pinned to one of them, checks
-// that a Pod in the namespace runs on a node of that pool, and replaces the nodes of both pools.
+// that a Pod in the namespace runs on a node of that pool and is reached through each gateway, and
+// replaces the nodes of both pools.
 func testAzureZone(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	t.Run("packages", func(t *testing.T) {
 		checkPlatformApisHaveRequiredPackages(t, cluster, ZoneConfigurationName, TenancyFunctionName)
@@ -69,9 +71,60 @@ func testAzureZone(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		return
 	}
 
+	t.Run("gateways", func(t *testing.T) {
+		testAzureZoneGateways(t, cluster)
+	})
+	if t.Failed() {
+		return
+	}
+
 	t.Run("rollout", func(t *testing.T) {
 		testAzureZoneRollout(t, context.Background(), cluster)
 	})
+}
+
+// testAzureZoneGateways checks that the Zone lets the AGC behind each gateway reach an app in its
+// namespace. The namespace's own NetworkPolicy admits only the Zone's Pods, so the AGC gets in only
+// through the policy the Zone generates for its route.
+func testAzureZoneGateways(t *testing.T, cluster *terrak8s.KubectlOptions) {
+	applyFile(t, cluster, AzureZoneAppTemplate)
+	nsOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureZoneNamespace)
+	testPodsRunning(t, nsOpts, AzureZoneEchoPodName)
+	testPodsRunning(t, nsOpts, AzureZoneClientPodName)
+	if t.Failed() {
+		return
+	}
+	routes := map[string]string{
+		"external": "azure1.biz-net-dns.azure.infralib.entigo.io",
+		"internal": "azure1.biz-net-dns-int.azure.infralib.entigo.io",
+	}
+	for gateway, host := range routes {
+		t.Run(gateway, func(t *testing.T) {
+			t.Parallel()
+			route := "echo-" + gateway
+			testTargetNetworkPolicy(t, cluster, AzureZoneNamespace, route+"-echo-8080", "echo", "8080")
+			gatewayOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureGatewayNamespace)
+			address, err := terrak8s.RunKubectlAndGetOutputE(t, gatewayOpts, "get", "gateway", gateway,
+				"-o", "jsonpath={.status.addresses[0].value}")
+			require.NoError(t, err)
+			require.NotEmpty(t, address, "gateway %s/%s has no address", AzureGatewayNamespace, gateway)
+			// the AGC takes a while to program a new route
+			_, err = retry.DoWithRetryE(t, fmt.Sprintf("%s reached through gateway %s", AzureZoneEchoPodName, gateway),
+				healthRetries, healthInterval, func() (string, error) {
+					code, err := terrak8s.RunKubectlAndGetOutputE(t, nsOpts, "exec", AzureZoneClientPodName, "--",
+						"curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}",
+						"--connect-to", host+":443:"+address+":443", "https://"+host+"/clientip")
+					if err != nil {
+						return "", err
+					}
+					if code != "200" {
+						return "", fmt.Errorf("HTTP %s", code)
+					}
+					return code, nil
+				})
+			require.NoError(t, err)
+		})
+	}
 }
 
 // azureProviderOptions reads the node pools, which are in the provider's namespace.

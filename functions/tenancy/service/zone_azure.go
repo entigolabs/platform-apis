@@ -11,6 +11,8 @@ import (
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/entigolabs/function-base/base"
 	"github.com/entigolabs/platform-apis/apis/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -37,6 +39,16 @@ const (
 
 	// tells a pool's Spot node pool from its regular one; pool names can't contain a dot
 	azureSpotSuffix = ".spot"
+
+	// The ALB controller reads which Application Gateway for Containers (AGC) serves a Gateway or an
+	// Ingress from these annotations: an ApplicationLoadBalancer it manages, by name and namespace, or
+	// an AGC deployed outside it, by Azure resource ID.
+	azureALBNameAnnotation      = "alb.networking.azure.io/alb-name"
+	azureALBNamespaceAnnotation = "alb.networking.azure.io/alb-namespace"
+	azureALBIDAnnotation        = "alb.networking.azure.io/alb-id"
+	azureALBController          = "alb.networking.azure.io/alb-controller"
+	// infralib types the subnets delegated to AGCs public-agc, private-agc, control-agc and service-agc
+	azureAGCSubnetTypeSuffix = "-agc"
 )
 
 type azureZoneGenerator struct {
@@ -86,6 +98,11 @@ func (g azureZoneGenerator) generate() (map[string]client.Object, error) {
 		return nil, err
 	}
 	maps.Copy(objs, nodePools)
+	networkPolicies, err := g.generateTargetNetworkPolicies()
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(objs, networkPolicies)
 	return objs, nil
 }
 
@@ -458,4 +475,145 @@ func toAnyMap(values map[string]string) map[string]any {
 		out[key] = value
 	}
 	return out
+}
+
+// generateTargetNetworkPolicies lets the AGC in front of a Zone's Ingress or HTTPRoute reach its
+// backends. An AGC sends the traffic to the pods from the addresses of the subnet it is associated with.
+func (g azureZoneGenerator) generateTargetNetworkPolicies() (map[string]client.Object, error) {
+	agc := g.getAGCSubnets()
+	gatewayBlocks := make(map[string][]networkingv1.NetworkPolicyPeer)
+	for _, gateway := range g.required[GatewayKey] {
+		if gateway.Resource == nil {
+			continue
+		}
+		namespace := gateway.Resource.GetNamespace()
+		if blocks := agc.blocks(gateway.Resource.GetAnnotations(), namespace); len(blocks) > 0 {
+			gatewayBlocks[getNamespacedName(namespace, gateway.Resource.GetName())] = blocks
+		}
+	}
+	albClasses := make(map[string]bool)
+	for _, ingressClass := range g.ingressClasses {
+		if ingressClass.Spec.Controller == azureALBController {
+			albClasses[ingressClass.Name] = true
+		}
+	}
+	objs := make(map[string]client.Object)
+	for _, ns := range g.uqNamespaces {
+		if ns == "" {
+			continue
+		}
+		ingresses, err := base.ExtractResources[*networkingv1.Ingress](g.required, ns+IngressKey)
+		if err != nil {
+			return nil, err
+		}
+		services, err := base.ExtractResources[*corev1.Service](g.required, ns+ServiceKey)
+		if err != nil {
+			return nil, err
+		}
+		for _, ingress := range ingresses {
+			if ingress.Spec.IngressClassName == nil || !albClasses[*ingress.Spec.IngressClassName] {
+				continue
+			}
+			blocks := agc.blocks(ingress.Annotations, ns)
+			if len(blocks) == 0 {
+				continue
+			}
+			for _, rule := range ingress.Spec.Rules {
+				if rule.HTTP == nil {
+					continue
+				}
+				for _, path := range rule.HTTP.Paths {
+					if path.Backend.Service == nil {
+						continue
+					}
+					addTargetNetworkPolicy(objs, ns, ingress.Name, path.Backend.Service.Name,
+						path.Backend.Service.Port.Name, path.Backend.Service.Port.Number, services, blocks)
+				}
+			}
+		}
+		for _, route := range g.required[ns+HTTPRouteKey] {
+			blocks := g.getRouteBlocks(route.Resource, gatewayBlocks, ns)
+			if len(blocks) == 0 {
+				continue
+			}
+			for _, backend := range g.getHTTPRouteBackends(route.Resource, ns) {
+				addTargetNetworkPolicy(objs, ns, route.Resource.GetName(), backend.name,
+					"", backend.port, services, blocks)
+			}
+		}
+	}
+	return objs, nil
+}
+
+// agcSubnets holds the address ranges an AGC's traffic can come from.
+type agcSubnets struct {
+	// observed subnet ID, lowercased as Azure IDs are case-insensitive -> address prefixes
+	prefixes map[string][]string
+	// ApplicationLoadBalancer namespace/name -> IDs of the subnets it is associated with
+	associations map[string][]string
+	// the AGC subnets no ApplicationLoadBalancer is associated with, used by AGCs deployed outside the ALB controller
+	unmanaged []networkingv1.NetworkPolicyPeer
+}
+
+func (g azureZoneGenerator) getAGCSubnets() agcSubnets {
+	agc := agcSubnets{prefixes: make(map[string][]string), associations: make(map[string][]string)}
+	associated := make(map[string]bool)
+	for _, alb := range g.required[ApplicationLoadBalancerKey] {
+		if alb.Resource == nil {
+			continue
+		}
+		ids, _, _ := unstructured.NestedStringSlice(alb.Resource.Object, "spec", "associations")
+		key := getNamespacedName(alb.Resource.GetNamespace(), alb.Resource.GetName())
+		for _, id := range ids {
+			agc.associations[key] = append(agc.associations[key], strings.ToLower(id))
+			associated[strings.ToLower(id)] = true
+		}
+	}
+	var unmanaged []string
+	for _, subnet := range g.required[SubnetsKey] {
+		if subnet.Resource == nil {
+			continue
+		}
+		id := strings.ToLower(nestedString(subnet.Resource.Object, "status", atProviderStatusSection, "id"))
+		prefixes, _, _ := unstructured.NestedStringSlice(subnet.Resource.Object, "status", atProviderStatusSection, "addressPrefixes")
+		if id == "" || len(prefixes) == 0 {
+			continue
+		}
+		agc.prefixes[id] = prefixes
+		if strings.HasSuffix(subnet.Resource.GetLabels()[subnetTypeLabel], azureAGCSubnetTypeSuffix) && !associated[id] {
+			unmanaged = append(unmanaged, prefixes...)
+		}
+	}
+	agc.unmanaged = ipBlockPeers(unmanaged)
+	return agc
+}
+
+// blocks gives the address ranges of the AGC that the annotations of a Gateway or an Ingress in
+// namespace name. An ApplicationLoadBalancer without a namespace annotation is in the object's own.
+func (a agcSubnets) blocks(annotations map[string]string, namespace string) []networkingv1.NetworkPolicyPeer {
+	if name := annotations[azureALBNameAnnotation]; name != "" {
+		if ns := annotations[azureALBNamespaceAnnotation]; ns != "" {
+			namespace = ns
+		}
+		var prefixes []string
+		for _, id := range a.associations[getNamespacedName(namespace, name)] {
+			prefixes = append(prefixes, a.prefixes[id]...)
+		}
+		return ipBlockPeers(prefixes)
+	}
+	if annotations[azureALBIDAnnotation] != "" {
+		return a.unmanaged
+	}
+	return nil
+}
+
+// ipBlockPeers sorts the prefixes and drops repeats, so the policy doesn't change with the order
+// the subnets are read in.
+func ipBlockPeers(prefixes []string) []networkingv1.NetworkPolicyPeer {
+	slices.Sort(prefixes)
+	var peers []networkingv1.NetworkPolicyPeer
+	for _, prefix := range slices.Compact(prefixes) {
+		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: prefix}})
+	}
+	return peers
 }
