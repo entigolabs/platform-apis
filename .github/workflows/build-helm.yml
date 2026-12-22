@@ -157,4 +157,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           helm package ${{ env.CHART_PATH }}
-          helm push ${{ env.CHART_NAME }}-${VERSION}.tgz oci://ghcr.io/${{ github.repository_owner }}
+          # ghcr can store a new chart but fail to tag it, which pushing it again finishes
+          for i in 1 2 3; do
+              if helm push ${{ env.CHART_NAME }}-${VERSION}.tgz oci://ghcr.io/${{ github.repository_owner }}; then
+                  exit 0
+              fi
+              echo "Push attempt $i failed, retrying in 10s..."
+              sleep 10
+          done
+          exit 1
