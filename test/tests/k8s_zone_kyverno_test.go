@@ -124,12 +124,32 @@ func testKyvernoNamespacePodSecurity(t *testing.T, cluster *terrak8s.KubectlOpti
 		_, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: name, Zone: z.A(), Enforce: "baseline", Warn: "baseline"}))
 		assertKyvernoAllowed(t, err)
 	})
-	// The test cluster has several zones and none is labelled tenancy.entigo.com/default-zone.
-	t.Run("fail: namespace without zone label is denied with several zones and no default zone", func(t *testing.T) {
-		t.Parallel()
-		out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-no-zone-test", Enforce: "restricted", Warn: "restricted"}))
-		assertKyvernoDenied(t, out, err)
-	})
+	// The test cluster has several zones. oracle_biz labels its OCI Zone tenancy.entigo.com/default-zone,
+	// the other environments label none.
+	defaultZones, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", ZoneKind,
+		"-l", "tenancy.entigo.com/default-zone=true", "-o", "jsonpath={.items[*].metadata.name}")
+	require.NoError(t, err, "list default zones")
+	if defaultZone := strings.Fields(defaultZones); len(defaultZone) == 0 {
+		t.Run("fail: namespace without zone label is denied with several zones and no default zone", func(t *testing.T) {
+			t.Parallel()
+			out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-no-zone-test", Enforce: "restricted", Warn: "restricted"}))
+			assertKyvernoDenied(t, out, err)
+		})
+	} else {
+		t.Run("pass: namespace without zone label joins the default zone", func(t *testing.T) {
+			t.Parallel()
+			const name = "kyverno-no-zone-test"
+			t.Cleanup(func() {
+				_, _ = terrak8s.RunKubectlAndGetOutputE(t, cluster, "delete", "namespace", name, "--ignore-not-found", "--wait=false")
+			})
+			_, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: name, Enforce: "restricted", Warn: "restricted"}))
+			assertKyvernoAllowed(t, err)
+			zone, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "namespace", name,
+				"-o", `jsonpath={.metadata.labels['tenancy\.entigo\.com/zone']}`)
+			require.NoError(t, err)
+			require.Equal(t, defaultZone[0], zone, "namespace %s zone label", name)
+		})
+	}
 	t.Run("fail: zone label referencing non-existent zone is denied", func(t *testing.T) {
 		t.Parallel()
 		out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-bad-zone", Zone: "non-existent-zone-xyz", Enforce: "restricted", Warn: "restricted"}))

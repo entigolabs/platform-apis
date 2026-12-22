@@ -378,3 +378,12 @@ var (
 	OCIZonePools     = []string{OCIZonePool, "second"}
 	AzureZonePools   = []string{AzureZonePool, "second"}
 )
+
+// cloud names the cloud a test environment runs on, as the platform-apis chart's global.cloudProvider does.
+type cloud string
+
+const (
+	cloudAWS    cloud = "aws"
+	cloudAzure  cloud = "azure"
+	cloudOracle cloud = "oracle"
+)

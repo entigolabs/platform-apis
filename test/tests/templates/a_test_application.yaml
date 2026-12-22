@@ -41,4 +41,14 @@ spec:
         gateway:
           name: '{{ .Gateway }}'
           namespace: '{{ .GatewayNamespace }}'
+{{- if .ImageRegistry }}
+        imageRegistry: '{{ .ImageRegistry }}'
+{{- end }}
+        ingressAnnotations: {{ .IngressAnnotations }}
+{{- if .IngressClass }}
+        ingressClassName: '{{ .IngressClass }}'
+{{- end }}
+{{- if .ExternalIngressClass }}
+        externalIngressClassName: '{{ .ExternalIngressClass }}'
+{{- end }}
   syncPolicy: {}

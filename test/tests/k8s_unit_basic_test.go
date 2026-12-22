@@ -32,10 +32,33 @@ func TestPlatformApis(t *testing.T) {
 			testPlatformApis(t, e, []string{"zone"}, testZones{prefix: "pri-", domain: "pri-net-route53.infralib.entigo.io",
 				gateway: "internal", gatewayNamespace: "aws-alb-pri", serviceIngressClass: "internal"})
 		},
-		"oracle_biz": testPlatformApisOCI,
+		"oracle_biz": func(t *testing.T, e *env.Environment) {
+			t.Run("oci", func(t *testing.T) { testPlatformApisOCI(t, e) })
+			// internal is the only ingress class and gateway
+			t.Run("shared", func(t *testing.T) {
+				testPlatformApis(t, e, []string{"zone"}, testZones{cloud: cloudOracle,
+					domain: "biz-net-dns-int.oci.infralib.entigo.io", gateway: "internal",
+					gatewayNamespace: "oracle-gateway-biz", serviceIngressClass: "internal",
+					ingressClass: "internal", externalIngressClass: "internal",
+					imageRegistry: "docker.io", ingressAnnotations: map[string]string{}})
+			})
+		},
 		"oracle_pri": func(t *testing.T, e *env.Environment) { t.Skip("the OCI Zone test runs on oracle_biz only") },
-		"azure_biz":  testPlatformApisAzure,
-		"azure_pri":  func(t *testing.T, e *env.Environment) { t.Skip("the Azure Zone test runs on azure_biz only") },
+		"azure_biz": func(t *testing.T, e *env.Environment) {
+			t.Run("azure", func(t *testing.T) { testPlatformApisAzure(t, e) })
+			// azure-alb-external is the only ingress class, its Ingresses name the gateway's load balancer
+			t.Run("shared", func(t *testing.T) {
+				testPlatformApis(t, e, []string{"zone"}, testZones{cloud: cloudAzure,
+					domain: "biz-net-dns.azure.infralib.entigo.io", gateway: "external",
+					gatewayNamespace: AzureGatewayNamespace, serviceIngressClass: "azure-alb-external",
+					ingressClass: "azure-alb-external", externalIngressClass: "azure-alb-external",
+					imageRegistry: "docker.io", ingressAnnotations: map[string]string{
+						"alb.networking.azure.io/alb-name":      AzureGatewayNamespace,
+						"alb.networking.azure.io/alb-namespace": AzureGatewayNamespace,
+					}})
+			})
+		},
+		"azure_pri": func(t *testing.T, e *env.Environment) { t.Skip("the Azure Zone test runs on azure_biz only") },
 	})
 }
 
@@ -215,7 +238,7 @@ func setupZoneSync(t *testing.T, cfg SuiteConfig, cluster, argocd *terrak8s.Kube
 	t.Helper()
 
 	applyFile(t, cluster, writeTempYAML(t, renderTemplate(t, "./templates/zone_test_application.yaml",
-		zoneApplicationData{Namespace: argocd.Namespace, Prefix: z.Prefix()})))
+		zoneApplicationData{Namespace: argocd.Namespace, Prefix: z.Prefix(), Cloud: string(z.Cloud())})))
 	syncWithRetry(t, argocd, ZoneApplicationName)
 
 	t.Run("zone-readiness", func(t *testing.T) {
@@ -225,14 +248,14 @@ func setupZoneSync(t *testing.T, cfg SuiteConfig, cluster, argocd *terrak8s.Kube
 		t.Run("zone-a", func(t *testing.T) {
 			t.Parallel()
 			waitSyncedAndReady(t, cluster, ZoneKind, z.A(), 90, 10*time.Second)
-			waitZoneNodegroupReady(t, cluster, z.A())
+			waitZoneNodegroupReady(t, cluster, z.Cloud(), z.A())
 			waitZoneNodesReady(t, cluster, z.A())
 			preCreateTestNamespaces(t, cfg, cluster)
 		})
 		t.Run("zone-b", func(t *testing.T) {
 			t.Parallel()
 			waitSyncedAndReady(t, cluster, ZoneKind, z.B(), 90, 10*time.Second)
-			waitZoneNodegroupReady(t, cluster, z.B())
+			waitZoneNodegroupReady(t, cluster, z.Cloud(), z.B())
 			waitZoneNodesReady(t, cluster, z.B())
 		})
 	})
@@ -277,11 +300,20 @@ metadata:
 	})
 }
 
-func waitZoneNodegroupReady(t *testing.T, cluster *terrak8s.KubectlOptions, zone string) {
+// waitZoneNodegroupReady waits for the first node group or node pool of the zone to be Ready. On Azure
+// they are in the provider's namespace.
+func waitZoneNodegroupReady(t *testing.T, cluster *terrak8s.KubectlOptions, c cloud, zone string) {
 	t.Helper()
+	kind, opts := NodeGroupKind, cluster
+	switch c {
+	case cloudAzure:
+		kind, opts = AzureNodePoolKind, azureProviderOptions(cluster)
+	case cloudOracle:
+		kind = OCINodePoolKind
+	}
 	_, err := retry.DoWithRetryE(t, fmt.Sprintf("zone %q NodeGroup Ready", zone), 30, 10*time.Second,
 		func() (string, error) {
-			status, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", NodeGroupKind,
+			status, err := terrak8s.RunKubectlAndGetOutputE(t, opts, "get", kind,
 				"-l", fmt.Sprintf("crossplane.io/composite=%s", zone),
 				"-o", `jsonpath={.items[0].status.conditions[?(@.type=="Ready")].status}`)
 			if err != nil {

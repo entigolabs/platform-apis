@@ -19,7 +19,9 @@ spec:
         gateway:
           name: '{{ .Values.gateway.name }}'
           namespace: '{{ .Values.gateway.namespace }}'
-        ingressClassName: external
+        imageRegistry: '{{ .Values.imageRegistry }}'
+        ingressAnnotations: {{ toJson .Values.ingressAnnotations }}
+        ingressClassName: '{{ .Values.externalIngressClassName }}'
       releaseName: a2
   syncPolicy:
     automated:

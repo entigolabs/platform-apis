@@ -19,5 +19,7 @@ spec:
         gateway:
           name: '{{ .Values.gateway.name }}'
           namespace: '{{ .Values.gateway.namespace }}'
+        imageRegistry: '{{ .Values.imageRegistry }}'
+        ingressAnnotations: {{ toJson .Values.ingressAnnotations }}
       releaseName: bar
 

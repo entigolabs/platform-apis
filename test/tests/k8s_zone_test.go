@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -18,10 +19,16 @@ type testZones struct {
 	secretStoreWrite                                               bool
 	// runs the node rollout test, which takes long enough to be run in one environment only
 	rollout bool
+	// the cloud the Zones run on; AWS when empty
+	cloud cloud
+	// overrides of the test charts' AWS defaults, left out of the chart values when empty
+	imageRegistry, ingressClass, externalIngressClass string
+	// the annotations of every Ingress; nil for the AWS ones
+	ingressAnnotations map[string]string
 }
 
 type zoneApplicationData struct {
-	Namespace, Prefix string
+	Namespace, Prefix, Cloud string
 }
 
 func (z testZones) Prefix() string {
@@ -42,6 +49,43 @@ func (z testZones) GatewayNamespace() string {
 
 func (z testZones) ServiceIngressClass() string {
 	return z.serviceIngressClass
+}
+
+func (z testZones) Cloud() cloud {
+	if z.cloud == "" {
+		return cloudAWS
+	}
+	return z.cloud
+}
+
+func (z testZones) ImageRegistry() string {
+	return z.imageRegistry
+}
+
+func (z testZones) IngressClass() string {
+	return z.ingressClass
+}
+
+func (z testZones) ExternalIngressClass() string {
+	return z.externalIngressClass
+}
+
+// IngressAnnotations renders the annotations as JSON, which the charts read as YAML. AWS gets the
+// annotations of its load balancer controller.
+func (z testZones) IngressAnnotations() string {
+	annotations := z.ingressAnnotations
+	if annotations == nil {
+		annotations = map[string]string{
+			"alb.ingress.kubernetes.io/healthcheck-path": "/",
+			"alb.ingress.kubernetes.io/listen-ports":     `[{"HTTP": 80}, {"HTTPS":443}]`,
+			"alb.ingress.kubernetes.io/ssl-redirect":     "443",
+		}
+	}
+	out, err := json.Marshal(annotations)
+	if err != nil {
+		panic(err)
+	}
+	return string(out)
 }
 
 func (z testZones) A() string {
@@ -197,6 +241,8 @@ func testPodNodeSelector(t *testing.T, nsOpts *terrak8s.KubectlOptions, podName,
 }
 
 func verifyNetworkPolicies(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
+	// An OCI gateway runs in the cluster, so a route's policy admits its Pods by selector
+	routeBySelector := z.Cloud() == cloudOracle
 	t.Run("network-policies", func(t *testing.T) {
 		t.Run("a1", func(t *testing.T) {
 			t.Parallel()
@@ -208,23 +254,23 @@ func verifyNetworkPolicies(t *testing.T, cluster *terrak8s.KubectlOptions, z tes
 		})
 		t.Run("a1-target", func(t *testing.T) {
 			t.Parallel()
-			testTargetNetworkPolicy(t, cluster, "a1", "a1-a1-8080", "a1", "8080")
-			testTargetNetworkPolicy(t, cluster, "a1", "a1-a1second-http", "a1second", "http")
+			testTargetNetworkPolicy(t, cluster, "a1", "a1-a1-8080", "a1", "8080", false)
+			testTargetNetworkPolicy(t, cluster, "a1", "a1-a1second-http", "a1second", "http", false)
 		})
 		t.Run("b1-target", func(t *testing.T) {
 			t.Parallel()
-			testTargetNetworkPolicy(t, cluster, "b1", "b1-b1-8080", "b1", "8080")
-			testTargetNetworkPolicy(t, cluster, "b1", "b1-b1second-http", "b1second", "http")
+			testTargetNetworkPolicy(t, cluster, "b1", "b1-b1-8080", "b1", "8080", false)
+			testTargetNetworkPolicy(t, cluster, "b1", "b1-b1second-http", "b1second", "http", false)
 		})
 		t.Run("a1-route-target", func(t *testing.T) {
 			t.Parallel()
-			testTargetNetworkPolicy(t, cluster, "a1", "a1-route-a1-8080", "a1", "8080")
-			testTargetNetworkPolicy(t, cluster, "a1", "a1-route-a1second-http", "a1second", "http")
+			testTargetNetworkPolicy(t, cluster, "a1", "a1-route-a1-8080", "a1", "8080", routeBySelector)
+			testTargetNetworkPolicy(t, cluster, "a1", "a1-route-a1second-http", "a1second", "http", routeBySelector)
 		})
 		t.Run("b1-route-target", func(t *testing.T) {
 			t.Parallel()
-			testTargetNetworkPolicy(t, cluster, "b1", "b1-route-b1-8080", "b1", "8080")
-			testTargetNetworkPolicy(t, cluster, "b1", "b1-route-b1second-http", "b1second", "http")
+			testTargetNetworkPolicy(t, cluster, "b1", "b1-route-b1-8080", "b1", "8080", routeBySelector)
+			testTargetNetworkPolicy(t, cluster, "b1", "b1-route-b1second-http", "b1second", "http", routeBySelector)
 		})
 	})
 }
@@ -248,9 +294,10 @@ func testNetworkPolicyMatchLabels(t *testing.T, cluster *terrak8s.KubectlOptions
 // testTargetNetworkPolicy verifies the NetworkPolicy generated for an Ingress path or an HTTPRoute
 // backend, named <ingress|httpRoute>-<service>-<targetPort>. Its source peers come from the load
 // balancer subnets (IngressClass -> IngressClassParams -> Subnet, or Gateway ->
-// LoadBalancerConfiguration -> Subnet), which differ per environment, so only the shape of the peers
-// is asserted here.
-func testTargetNetworkPolicy(t *testing.T, cluster *terrak8s.KubectlOptions, namespace, name, expectedApp, expectedPort string) {
+// LoadBalancerConfiguration or ApplicationLoadBalancer -> Subnet), which differ per environment, so only
+// the shape of the peers is asserted here. A gateway that runs in the cluster is admitted by
+// selectors instead, which bySelector expects.
+func testTargetNetworkPolicy(t *testing.T, cluster *terrak8s.KubectlOptions, namespace, name, expectedApp, expectedPort string, bySelector bool) {
 	t.Helper()
 	nsOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, namespace)
 	// Generated only after the tenancy function observes the Ingress and Service
@@ -272,6 +319,12 @@ func testTargetNetworkPolicy(t *testing.T, cluster *terrak8s.KubectlOptions, nam
 	// An empty From means allow from anywhere
 	require.NotEmpty(t, policy.Spec.Ingress[0].From, "%s/%s must restrict sources to the load balancer subnets", namespace, name)
 	for _, peer := range policy.Spec.Ingress[0].From {
+		if bySelector {
+			require.Nil(t, peer.IPBlock, "%s/%s peers must not be ipBlocks", namespace, name)
+			require.NotNil(t, peer.NamespaceSelector, "%s/%s peers must select the gateway's namespace", namespace, name)
+			require.NotNil(t, peer.PodSelector, "%s/%s peers must select the gateway's pods", namespace, name)
+			continue
+		}
 		require.NotNil(t, peer.IPBlock, "%s/%s peers must be ipBlocks", namespace, name)
 		_, _, err := net.ParseCIDR(peer.IPBlock.CIDR)
 		require.NoError(t, err, "invalid CIDR %q in %s/%s", peer.IPBlock.CIDR, namespace, name)
