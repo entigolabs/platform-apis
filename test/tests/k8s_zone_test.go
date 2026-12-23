@@ -178,6 +178,11 @@ func testPodsRunning(t *testing.T, nsOpts *terrak8s.KubectlOptions, podName stri
 			}
 			return phase, nil
 		})
+	if err != nil {
+		// the Pod and its events say why it is not running, which the phase alone does not
+		describe, _ := terrak8s.RunKubectlAndGetOutputE(t, nsOpts, "describe", "pod", podName)
+		t.Logf("pod %s/%s:\n%s", nsOpts.Namespace, podName, describe)
+	}
 	require.NoError(t, err, "pod %s/%s never reached Running", nsOpts.Namespace, podName)
 }
 
@@ -192,15 +197,22 @@ func deployAndVerifyApp(t *testing.T, cluster, appOpts *terrak8s.KubectlOptions,
 // (global.sourceRepos, set to ghcr.io/entigolabs for these tests). The allowed-repo case is
 // already covered above: every test app (repoURL ghcr.io/entigolabs) only syncs because that
 // repo is in the list. Here we assert the negative: an Application pointing at a repo outside
-// the list is rejected by ArgoCD and never deploys.
+// the list is rejected by ArgoCD and never deploys. Without a list the project allows any repo,
+// and there is nothing to reject.
 func verifySourceReposAllowList(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
 	t.Run("sourcerepos-allow-list", func(t *testing.T) {
+		repos, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "appprojects.argoproj.io", "-A", "-o",
+			fmt.Sprintf(`jsonpath={.items[?(@.metadata.name=="%s")].spec.sourceRepos}`, z.B()))
+		require.NoError(t, err, "read the sourceRepos of AppProject %s", z.B())
+		if repos == "" || strings.Contains(repos, `"*"`) {
+			t.Skipf("AppProject %s allows any repo (sourceRepos=%s), global.sourceRepos is not set", z.B(), repos)
+		}
 		bApps := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, z.BApps())
 		applyFile(t, cluster, writeTempYAML(t, renderTemplate(t, "./templates/b_denied_application.yaml", z)))
 		defer func() {
 			_, _ = terrak8s.RunKubectlAndGetOutputE(t, bApps, "delete", "application", BDeniedApplicationName, "--ignore-not-found")
 		}()
-		_, err := retry.DoWithRetryE(t, fmt.Sprintf("Application %q rejected by project", BDeniedApplicationName),
+		_, err = retry.DoWithRetryE(t, fmt.Sprintf("Application %q rejected by project", BDeniedApplicationName),
 			healthRetries, healthInterval, func() (string, error) {
 				msg, err := getAppField(t, bApps, BDeniedApplicationName, ".status.conditions[*].message")
 				if err != nil {

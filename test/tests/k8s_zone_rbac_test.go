@@ -156,12 +156,17 @@ func testZoneRBAC(t *testing.T, cluster, argocd *terrak8s.KubectlOptions, z test
 			{"create", "authorizationpolicies.security.istio.io", false},
 			{"create", "policyexceptions.policies.kyverno.io", false},
 			{"update", "resourcequotas", false},
-			// granted via namespaceRole.additionalRules; the ungranted verb and resource stay denied
-			{"create", "widgets.example.entigo.com", true},
-			{"get", "widgets.example.entigo.com", true},
+			// the ungranted verb and resource stay denied whether or not widgets are granted
 			{"delete", "widgets.example.entigo.com", false},
 			{"create", "gadgets.example.entigo.com", false},
 		}
+		// the test environments grant widgets through namespaceRole.additionalRules; without them
+		// widgets are denied like any other kind
+		widgets := strings.Contains(getField(t, cluster, "environmentconfig", "platform-apis-zone",
+			".data.namespaceRole.additionalRules"), "widgets")
+		shared = append(shared,
+			rbacCheck{"create", "widgets.example.entigo.com", widgets},
+			rbacCheck{"get", "widgets.example.entigo.com", widgets})
 		managed := cloudManagedResources(z.Cloud())
 		shared = append(shared, managed.checks()...)
 
