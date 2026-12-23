@@ -34,12 +34,10 @@ func TestPlatformApis(t *testing.T) {
 		},
 		"oracle_biz": func(t *testing.T, e *env.Environment) {
 			t.Run("oci", func(t *testing.T) { testPlatformApisOCI(t, e) })
-			// internal is the only ingress class and gateway
 			t.Run("shared", func(t *testing.T) {
 				testPlatformApis(t, e, []string{"zone"}, testZones{cloud: cloudOracle,
-					domain: "biz-net-dns-int.oci.infralib.entigo.io", gateway: "internal",
+					domain: "biz-net-dns.oci.infralib.entigo.io", gateway: "external",
 					gatewayNamespace: "oracle-gateway-biz", serviceIngressClass: "internal",
-					ingressClass: "internal", externalIngressClass: "internal",
 					imageRegistry: "docker.io", ingressAnnotations: map[string]string{}})
 			})
 		},
