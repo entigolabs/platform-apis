@@ -16,7 +16,9 @@ metadata:
     tenancy.entigo.com/zone: {{ .A }}
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
+{{- if .Sidecars }}
     istio-injection: enabled
+{{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

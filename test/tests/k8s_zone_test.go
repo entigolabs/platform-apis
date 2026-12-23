@@ -58,6 +58,12 @@ func (z testZones) Cloud() cloud {
 	return z.cloud
 }
 
+// Sidecars says whether a restricted namespace can run Istio sidecars. Azure runs Istio without its
+// CNI plugin, so a sidecar brings an istio-init container that the restricted level rejects.
+func (z testZones) Sidecars() bool {
+	return z.Cloud() != cloudAzure
+}
+
 func (z testZones) ImageRegistry() string {
 	return z.imageRegistry
 }
