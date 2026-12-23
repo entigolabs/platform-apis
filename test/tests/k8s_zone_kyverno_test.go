@@ -61,6 +61,11 @@ func testZoneKyverno(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones
 			testKyvernoAuthz(t, cluster, a, z)
 			return
 		}
+		if z.Cloud() != cloudAWS {
+			// the role users sign in with AWS IAM keys, which only an EKS cluster accepts
+			t.Logf("SKIPPING ContributorDeny, MaintainerNamespaceDeny AND MaintainerInfralibZoneDeny: they sign in to EKS")
+			return
+		}
 		contributorKeyID := os.Getenv(ContributorKeyIDEnv)
 		contributorSecret := os.Getenv(ContributorSecretEnv)
 		maintainerKeyID := os.Getenv(MaintainerKeyIDEnv)
@@ -124,12 +129,32 @@ func testKyvernoNamespacePodSecurity(t *testing.T, cluster *terrak8s.KubectlOpti
 		_, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: name, Zone: z.A(), Enforce: "baseline", Warn: "baseline"}))
 		assertKyvernoAllowed(t, err)
 	})
-	// The test cluster has several zones and none is labelled tenancy.entigo.com/default-zone.
-	t.Run("fail: namespace without zone label is denied with several zones and no default zone", func(t *testing.T) {
-		t.Parallel()
-		out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-no-zone-test", Enforce: "restricted", Warn: "restricted"}))
-		assertKyvernoDenied(t, out, err)
-	})
+	// The test cluster has several zones. oracle_biz labels its OCI Zone tenancy.entigo.com/default-zone,
+	// the other environments label none.
+	defaultZones, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", ZoneKind,
+		"-l", "tenancy.entigo.com/default-zone=true", "-o", "jsonpath={.items[*].metadata.name}")
+	require.NoError(t, err, "list default zones")
+	if defaultZone := strings.Fields(defaultZones); len(defaultZone) == 0 {
+		t.Run("fail: namespace without zone label is denied with several zones and no default zone", func(t *testing.T) {
+			t.Parallel()
+			out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-no-zone-test", Enforce: "restricted", Warn: "restricted"}))
+			assertKyvernoDenied(t, out, err)
+		})
+	} else {
+		t.Run("pass: namespace without zone label joins the default zone", func(t *testing.T) {
+			t.Parallel()
+			const name = "kyverno-no-zone-test"
+			t.Cleanup(func() {
+				_, _ = terrak8s.RunKubectlAndGetOutputE(t, cluster, "delete", "namespace", name, "--ignore-not-found", "--wait=false")
+			})
+			_, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: name, Enforce: "restricted", Warn: "restricted"}))
+			assertKyvernoAllowed(t, err)
+			zone, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "namespace", name,
+				"-o", `jsonpath={.metadata.labels['tenancy\.entigo\.com/zone']}`)
+			require.NoError(t, err)
+			require.Equal(t, defaultZone[0], zone, "namespace %s zone label", name)
+		})
+	}
 	t.Run("fail: zone label referencing non-existent zone is denied", func(t *testing.T) {
 		t.Parallel()
 		out, err := kyvernoApply(t, cluster, nsYAML(t, kyvernoNsData{Name: "kyverno-bad-zone", Zone: "non-existent-zone-xyz", Enforce: "restricted", Warn: "restricted"}))
@@ -277,6 +302,10 @@ func testKyvernoZoneNamespaceOwnership(t *testing.T, cluster *terrak8s.KubectlOp
 
 // testKyvernoZoneNamespaceDeletionCheckResources covers platform-apis-zone-namespace-deletion-check-resources (ValidatingPolicy).
 func testKyvernoZoneNamespaceDeletionCheckResources(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
+	// A Repository is the protected kind this test can create without a cloud database behind it
+	if _, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "crd", "repositories.artifact.entigo.com"); err != nil {
+		t.Skip("the Repository kind is not installed, no protected kind to keep the namespace with")
+	}
 	applyFile(t, cluster, writeTempYAML(t, nsYAML(t, kyvernoNsData{
 		Name: KyvernoTestTmpNSName, Zone: z.A(), Enforce: "baseline", Warn: "baseline",
 	})))
@@ -309,11 +338,16 @@ func testKyvernoZoneNamespaceDeletionCheckResources(t *testing.T, cluster *terra
 func testKyvernoAppsNamespaceRestriction(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
 	appsNS := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, z.AApps())
 
-	t.Run("fail: Repository denied in apps namespace", func(t *testing.T) {
+	t.Run("fail: Service denied in apps namespace", func(t *testing.T) {
 		t.Parallel()
-		out, err := kyvernoApply(t, cluster, repositoryYAML(t, kyvernoRepositoryData{
-			Name: "kyverno-repo-deny", Namespace: z.AApps(),
-		}))
+		out, err := kyvernoApply(t, cluster, fmt.Sprintf(`apiVersion: v1
+kind: Service
+metadata:
+  name: kyverno-svc-deny
+  namespace: %s
+spec:
+  ports:
+  - port: 80`, z.AApps()))
 		assertKyvernoDenied(t, out, err)
 	})
 	t.Run("pass: ConfigMap allowed in apps namespace", func(t *testing.T) {

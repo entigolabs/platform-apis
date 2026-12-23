@@ -102,7 +102,7 @@ func testAzureZoneGateways(t *testing.T, cluster *terrak8s.KubectlOptions) {
 		t.Run(gateway, func(t *testing.T) {
 			t.Parallel()
 			route := "echo-" + gateway
-			testTargetNetworkPolicy(t, cluster, AzureZoneNamespace, route+"-echo-8080", "echo", "8080")
+			testTargetNetworkPolicy(t, cluster, AzureZoneNamespace, route+"-echo-8080", "echo", "8080", false)
 			gatewayOpts := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, AzureGatewayNamespace)
 			address, err := terrak8s.RunKubectlAndGetOutputE(t, gatewayOpts, "get", "gateway", gateway,
 				"-o", "jsonpath={.status.addresses[0].value}")
