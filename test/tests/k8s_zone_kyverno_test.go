@@ -302,6 +302,10 @@ func testKyvernoZoneNamespaceOwnership(t *testing.T, cluster *terrak8s.KubectlOp
 
 // testKyvernoZoneNamespaceDeletionCheckResources covers platform-apis-zone-namespace-deletion-check-resources (ValidatingPolicy).
 func testKyvernoZoneNamespaceDeletionCheckResources(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
+	// A Repository is the protected kind this test can create without a cloud database behind it
+	if _, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "get", "crd", "repositories.artifact.entigo.com"); err != nil {
+		t.Skip("the Repository kind is not installed, no protected kind to keep the namespace with")
+	}
 	applyFile(t, cluster, writeTempYAML(t, nsYAML(t, kyvernoNsData{
 		Name: KyvernoTestTmpNSName, Zone: z.A(), Enforce: "baseline", Warn: "baseline",
 	})))
@@ -334,11 +338,16 @@ func testKyvernoZoneNamespaceDeletionCheckResources(t *testing.T, cluster *terra
 func testKyvernoAppsNamespaceRestriction(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
 	appsNS := terrak8s.NewKubectlOptions(cluster.ContextName, cluster.ConfigPath, z.AApps())
 
-	t.Run("fail: Repository denied in apps namespace", func(t *testing.T) {
+	t.Run("fail: Service denied in apps namespace", func(t *testing.T) {
 		t.Parallel()
-		out, err := kyvernoApply(t, cluster, repositoryYAML(t, kyvernoRepositoryData{
-			Name: "kyverno-repo-deny", Namespace: z.AApps(),
-		}))
+		out, err := kyvernoApply(t, cluster, fmt.Sprintf(`apiVersion: v1
+kind: Service
+metadata:
+  name: kyverno-svc-deny
+  namespace: %s
+spec:
+  ports:
+  - port: 80`, z.AApps()))
 		assertKyvernoDenied(t, out, err)
 	})
 	t.Run("pass: ConfigMap allowed in apps namespace", func(t *testing.T) {
