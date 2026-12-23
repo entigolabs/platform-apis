@@ -61,6 +61,11 @@ func testZoneKyverno(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones
 			testKyvernoAuthz(t, cluster, a, z)
 			return
 		}
+		if z.Cloud() != cloudAWS {
+			// the role users sign in with AWS IAM keys, which only an EKS cluster accepts
+			t.Logf("SKIPPING ContributorDeny, MaintainerNamespaceDeny AND MaintainerInfralibZoneDeny: they sign in to EKS")
+			return
+		}
 		contributorKeyID := os.Getenv(ContributorKeyIDEnv)
 		contributorSecret := os.Getenv(ContributorSecretEnv)
 		maintainerKeyID := os.Getenv(MaintainerKeyIDEnv)
