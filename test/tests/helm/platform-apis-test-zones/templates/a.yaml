@@ -17,13 +17,4 @@ spec:
   pools:
     - name: default
       requirements:
-        - key: instance-type
-          values:
-            - t3.large
-        - key: capacity-type
-          value: ON_DEMAND
-        - key: min-size
-          value: 1
-        - key: max-size
-          value: 2
-
+        {{- include "test-zones.requirements" (dict "root" . "minSize" 1 "maxSize" 2 "az" -1) | trim | nindent 8 }}

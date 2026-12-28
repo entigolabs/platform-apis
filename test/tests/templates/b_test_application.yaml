@@ -22,4 +22,8 @@ spec:
           name: '{{ .Gateway }}'
           namespace: '{{ .GatewayNamespace }}'
         serviceIngressClass: '{{ .ServiceIngressClass }}'
+{{- if .ImageRegistry }}
+        imageRegistry: '{{ .ImageRegistry }}'
+{{- end }}
+        ingressAnnotations: {{ .IngressAnnotations }}
   syncPolicy: {}

@@ -1,1 +1,3 @@
 prefix: ""
+# aws, azure or oracle: the clouds take different pool requirements
+cloud: aws

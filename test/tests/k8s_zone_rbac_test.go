@@ -143,15 +143,6 @@ func testZoneRBAC(t *testing.T, cluster, argocd *terrak8s.KubectlOptions, z test
 			{"create", "issuers.cert-manager.io", true},
 			{"list", "orders.acme.cert-manager.io", true},
 			{"create", "servicemonitors.monitoring.coreos.com", true},
-			// composed managed resources are readable for debugging, never writable
-			{"get", "instances.rds.aws.m.upbound.io", true},
-			{"list", "keys.kms.aws.m.upbound.io", true},
-			{"watch", "securitygroups.ec2.aws.m.upbound.io", true},
-			{"update", "instances.rds.aws.m.upbound.io", false},
-			{"delete", "keys.kms.aws.m.upbound.io", false},
-			{"create", "rolepolicyattachments.iam.aws.m.upbound.io", false},
-			{"create", "roles.iam.aws.m.upbound.io", false},
-			{"create", "buckets.s3.aws.m.upbound.io", false},
 			{"create", "rolebindings.rbac.authorization.k8s.io", true},
 			{"create", "roles.rbac.authorization.k8s.io", true},
 			{"escalate", "roles.rbac.authorization.k8s.io", false},
@@ -165,12 +156,19 @@ func testZoneRBAC(t *testing.T, cluster, argocd *terrak8s.KubectlOptions, z test
 			{"create", "authorizationpolicies.security.istio.io", false},
 			{"create", "policyexceptions.policies.kyverno.io", false},
 			{"update", "resourcequotas", false},
-			// granted via namespaceRole.additionalRules; the ungranted verb and resource stay denied
-			{"create", "widgets.example.entigo.com", true},
-			{"get", "widgets.example.entigo.com", true},
+			// the ungranted verb and resource stay denied whether or not widgets are granted
 			{"delete", "widgets.example.entigo.com", false},
 			{"create", "gadgets.example.entigo.com", false},
 		}
+		// the test environments grant widgets through namespaceRole.additionalRules; without them
+		// widgets are denied like any other kind
+		widgets := strings.Contains(getField(t, cluster, "environmentconfig", "platform-apis-zone",
+			".data.namespaceRole.additionalRules"), "widgets")
+		shared = append(shared,
+			rbacCheck{"create", "widgets.example.entigo.com", widgets},
+			rbacCheck{"get", "widgets.example.entigo.com", widgets})
+		managed := cloudManagedResources(z.Cloud())
+		shared = append(shared, managed.checks()...)
 
 		outsideZone := func(namespace string) []rbacCheck {
 			return []rbacCheck{
@@ -181,7 +179,7 @@ func testZoneRBAC(t *testing.T, cluster, argocd *terrak8s.KubectlOptions, z test
 		}
 		otherZone := append([]rbacCheck{
 			{"create", "deployments.apps", false},
-			{"get", "instances.rds.aws.m.upbound.io", false},
+			{"get", managed.read, false},
 			{"delete", "pods", false},
 			{"create", "pods/exec", false},
 			{"get", "secrets", false},
@@ -216,7 +214,7 @@ func testZoneRBAC(t *testing.T, cluster, argocd *terrak8s.KubectlOptions, z test
 		})
 		t.Run("managed-resource-guard", func(t *testing.T) {
 			t.Parallel()
-			testManagedResourceGuard(t, cluster)
+			testManagedResourceGuard(t, cluster, managed.guard)
 		})
 	})
 }
@@ -251,9 +249,74 @@ func testRBACEscalation(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	}
 }
 
-// testManagedResourceGuard runs as cluster admin, so only the policy can reject the request.
-func testManagedResourceGuard(t *testing.T, cluster *terrak8s.KubectlOptions) {
-	manifest := `apiVersion: iam.aws.m.upbound.io/v1beta1
+// managedResources are a cloud's composed managed resources, which a Zone's roles read for debugging
+// but never write. Each kind is installed on that cloud's test cluster.
+type managedResources struct {
+	// read, list and watch are readable kinds, write one the platform creates, and grant and
+	// grantOther ones that would grant cloud access
+	read, list, watch, write, grant, grantOther string
+	// guard is a manifest granting cloud access, which no one may create in a Zone Namespace
+	guard string
+}
+
+func (m managedResources) checks() []rbacCheck {
+	return []rbacCheck{
+		{"get", m.read, true},
+		{"list", m.list, true},
+		{"watch", m.watch, true},
+		{"update", m.read, false},
+		{"delete", m.list, false},
+		{"create", m.grant, false},
+		{"create", m.grantOther, false},
+		{"create", m.write, false},
+	}
+}
+
+func cloudManagedResources(c cloud) managedResources {
+	switch c {
+	case cloudAzure:
+		return managedResources{
+			read: "accounts.storage.azure.m.upbound.io", list: "subnets.network.azure.m.upbound.io",
+			watch:      "userassignedidentities.managedidentity.azure.m.upbound.io",
+			write:      "containers.storage.azure.m.upbound.io",
+			grant:      "roleassignments.authorization.azure.m.upbound.io",
+			grantOther: "federatedidentitycredentials.managedidentity.azure.m.upbound.io",
+			guard: `apiVersion: authorization.azure.m.upbound.io/v1beta1
+kind: RoleAssignment
+metadata:
+  name: zone-rbac-escalation
+  namespace: ` + KyvernoTestNSName + `
+spec:
+  forProvider:
+    principalId: 00000000-0000-0000-0000-000000000000
+    roleDefinitionName: Owner
+    scope: /subscriptions/00000000-0000-0000-0000-000000000000`,
+		}
+	case cloudOracle:
+		return managedResources{
+			read: "psqldbsystems.psql.oci.m.upbound.io", list: "keys.kms.oci.m.upbound.io",
+			watch: "networksecuritygroups.networking.oci.m.upbound.io",
+			write: "buckets.objectstorage.oci.m.upbound.io",
+			grant: "policies.identity.oci.m.upbound.io", grantOther: "users.identity.oci.m.upbound.io",
+			guard: `apiVersion: identity.oci.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: zone-rbac-escalation
+  namespace: ` + KyvernoTestNSName + `
+spec:
+  forProvider:
+    compartmentId: ocid1.tenancy.oc1..does-not-exist
+    description: zone-rbac-escalation
+    name: zone-rbac-escalation
+    statements:
+      - Allow any-user to manage all-resources in tenancy`,
+		}
+	}
+	return managedResources{
+		read: "instances.rds.aws.m.upbound.io", list: "keys.kms.aws.m.upbound.io",
+		watch: "securitygroups.ec2.aws.m.upbound.io", write: "buckets.s3.aws.m.upbound.io",
+		grant: "rolepolicyattachments.iam.aws.m.upbound.io", grantOther: "roles.iam.aws.m.upbound.io",
+		guard: `apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: RolePolicyAttachment
 metadata:
   name: zone-rbac-escalation
@@ -261,13 +324,18 @@ metadata:
 spec:
   forProvider:
     policyArn: arn:aws:iam::aws:policy/AdministratorAccess
-    role: does-not-exist`
+    role: does-not-exist`,
+	}
+}
+
+// testManagedResourceGuard runs as cluster admin, so only the policy can reject the request.
+func testManagedResourceGuard(t *testing.T, cluster *terrak8s.KubectlOptions, manifest string) {
 	out, err := terrak8s.RunKubectlAndGetOutputE(t, cluster, "create", "--dry-run=server", "-f", writeTempYAML(t, manifest))
 	if err == nil {
-		t.Fatalf("RolePolicyAttachment in a Zone Namespace was admitted: %s", out)
+		t.Fatalf("managed resource granting cloud access in a Zone Namespace was admitted: %s", out)
 	}
 	if !strings.Contains(out, "platform-apis-zone-managed-resource-deny") {
-		t.Fatalf("RolePolicyAttachment was rejected, but not by platform-apis-zone-managed-resource-deny "+
+		t.Fatalf("managed resource was rejected, but not by platform-apis-zone-managed-resource-deny "+
 			"(is the CRD installed?): %s", out)
 	}
 }
@@ -407,7 +475,7 @@ func testZoneRBACAuthz(t *testing.T, cluster *terrak8s.KubectlOptions, a zoneAut
 		}
 		t.Run("managed-resource-guard", func(t *testing.T) {
 			t.Parallel()
-			testManagedResourceGuard(t, cluster)
+			testManagedResourceGuard(t, cluster, cloudManagedResources(z.Cloud()).guard)
 		})
 	})
 }

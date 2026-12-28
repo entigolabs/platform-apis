@@ -5,3 +5,6 @@ gateway:
   name: service
   namespace: aws-alb-biz
 serviceIngressClass: service
+imageRegistry: 877483565445.dkr.ecr.eu-north-1.amazonaws.com/biz-net-ecr-proxy-hub
+# set by the test for each cloud, as Helm merges maps instead of replacing them
+ingressAnnotations: {}

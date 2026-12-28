@@ -11,33 +11,7 @@ spec:
   pools:
     - name: default-a
       requirements:
-        - key: instance-type
-          values:
-            - t3.large
-        - key: capacity-type
-          value: ON_DEMAND
-        - key: ami-type
-          value: AL2023_x86_64_STANDARD
-        - key: min-size
-          value: 1
-        - key: max-size
-          value: 1
-        - key: zone
-          values:
-            - eu-north-1a
+        {{- include "test-zones.requirements" (dict "root" . "minSize" 1 "maxSize" 1 "az" 0 "amiType" "AL2023_x86_64_STANDARD") | trim | nindent 8 }}
     - name: default-b
       requirements:
-        - key: instance-type
-          values:
-            - t4g.large
-        - key: ami-type
-          value: AL2023_ARM_64_STANDARD
-        - key: capacity-type
-          value: ON_DEMAND
-        - key: min-size
-          value: 1
-        - key: max-size
-          value: 1
-        - key: zone
-          values:
-            - eu-north-1b
+        {{- include "test-zones.requirements" (dict "root" . "minSize" 1 "maxSize" 1 "az" 1 "arm64" true "amiType" "AL2023_ARM_64_STANDARD") | trim | nindent 8 }}

@@ -16,4 +16,5 @@ spec:
       values: |
         targetRevision: '*.*.*-0'
         prefix: '{{ .Prefix }}'
+        cloud: '{{ .Cloud }}'
   syncPolicy: {}
