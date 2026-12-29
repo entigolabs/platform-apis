@@ -207,7 +207,7 @@ func TestComposeTheDBSystem(t *testing.T) {
 
 func TestInstanceCountChanges(t *testing.T) {
 	nsg := obj(networkingAPIVersion, "NetworkSecurityGroup", "x", nil, map[string]interface{}{"id": "ocid1.nsg.oc1..db"})
-	compose := func(ha bool, atProvider map[string]interface{}) []interface{} {
+	generate := func(ha bool, atProvider map[string]interface{}) map[string]interface{} {
 		t.Helper()
 		c := cluster(flexEntry)
 		c.Spec.HighAvailability = ptr(ha)
@@ -219,13 +219,21 @@ func TestInstanceCountChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ops, _, _ := unstructured.NestedSlice(objs[nameDBSystem].(*unstructured.Unstructured).Object, "spec", "forProvider", "patchOperations")
+		forProvider, _, _ := unstructured.NestedMap(objs[nameDBSystem].(*unstructured.Unstructured).Object, "spec", "forProvider")
+		return forProvider
+	}
+	compose := func(ha bool, atProvider map[string]interface{}) []interface{} {
+		t.Helper()
+		ops, _, _ := unstructured.NestedSlice(generate(ha, atProvider), "patchOperations")
 		return ops
 	}
-	two := map[string]interface{}{"instanceCount": float64(2), "instances": []interface{}{
-		map[string]interface{}{"id": "ocid1.first", "timeCreated": "2026-11-25T08:00:00Z"},
-		map[string]interface{}{"id": "ocid1.replica", "timeCreated": "2026-11-25T09:00:00Z"},
-	}}
+	twoWithPrimary := func(primary string) map[string]interface{} {
+		return map[string]interface{}{"instanceCount": float64(2), "primaryDbInstanceId": primary, "instances": []interface{}{
+			map[string]interface{}{"id": "ocid1.first", "timeCreated": "2026-11-25T08:00:00Z"},
+			map[string]interface{}{"id": "ocid1.replica", "timeCreated": "2026-11-25T09:00:00Z"},
+		}}
+	}
+	two := twoWithPrimary("ocid1.first")
 
 	t.Run("adding an instance inserts one", func(t *testing.T) {
 		ops := compose(true, map[string]interface{}{"instanceCount": float64(1)})
@@ -241,7 +249,7 @@ func TestInstanceCountChanges(t *testing.T) {
 		}
 	})
 	t.Run("instances created together lose the highest-numbered first", func(t *testing.T) {
-		ops := compose(false, map[string]interface{}{"instanceCount": float64(2), "instances": []interface{}{
+		ops := compose(false, map[string]interface{}{"instanceCount": float64(2), "primaryDbInstanceId": "ocid1.one", "instances": []interface{}{
 			map[string]interface{}{"id": "ocid1.one", "displayName": "db-1", "timeCreated": "2026-11-25T08:00:00Z"},
 			map[string]interface{}{"id": "ocid1.two", "displayName": "db-2", "timeCreated": "2026-11-25T08:00:00Z"},
 		}})
@@ -249,54 +257,25 @@ func TestInstanceCountChanges(t *testing.T) {
 			t.Errorf("want db-2 removed, got %v", ops)
 		}
 	})
-	t.Run("an instance OCI refused as primary is skipped", func(t *testing.T) {
-		c := cluster(flexEntry)
-		c.Spec.HighAvailability = ptr(false)
-		db := obj(psqlAPIVersion, "PsqlDbSystem", "x", nil, two)
-		db.Object["spec"] = map[string]interface{}{"forProvider": map[string]interface{}{"patchOperations": []interface{}{
-			map[string]interface{}{"operation": "REMOVE", "selection": "instances[?id == 'ocid1.replica']"}}}}
-		db.Object["status"].(map[string]interface{})["conditions"] = []interface{}{map[string]interface{}{
-			"type": "Synced", "status": "False", "message": "update failed: 403-NotAllowed, Primary dbInstance can not be removed"}}
-		observed := observedComposed(nameNSG, nsg)
-		for k, v := range observedComposed(nameDBSystem, db) {
-			observed[k] = v
-		}
-		objs, err := pgcluster.Generate(c, required(), observed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ops, _, _ := unstructured.NestedSlice(objs[nameDBSystem].(*unstructured.Unstructured).Object, "spec", "forProvider", "patchOperations")
+	t.Run("the primary stays even when it is the newest", func(t *testing.T) {
+		ops := compose(false, twoWithPrimary("ocid1.replica"))
 		if len(ops) != 1 || ops[0].(map[string]interface{})["selection"] != "instances[?id == 'ocid1.first']" {
-			t.Errorf("want the other instance removed, got %v", ops)
-		}
-		if got := objs[nameDBSystem].GetAnnotations()[refusedPrimaryAnnotation]; got != "ocid1.replica" {
-			t.Errorf("want the refused instance recorded, got %q", got)
+			t.Errorf("want the instance other than the primary removed, got %v", ops)
 		}
 	})
-	// The provider repeats the refusal after it starts removing the other instance, while
-	// patchOperations already names that one.
-	t.Run("a recorded refusal outlasts the repeated error", func(t *testing.T) {
-		c := cluster(flexEntry)
-		c.Spec.HighAvailability = ptr(false)
-		db := obj(psqlAPIVersion, "PsqlDbSystem", "x", nil, two)
-		db.SetAnnotations(map[string]string{refusedPrimaryAnnotation: "ocid1.replica"})
-		db.Object["spec"] = map[string]interface{}{"forProvider": map[string]interface{}{"patchOperations": []interface{}{
-			map[string]interface{}{"operation": "REMOVE", "selection": "instances[?id == 'ocid1.first']"}}}}
-		db.Object["status"].(map[string]interface{})["conditions"] = []interface{}{map[string]interface{}{
-			"type": "Synced", "status": "False", "message": "update failed: 403-NotAllowed, Primary dbInstance can not be removed"}}
-		observed := observedComposed(nameNSG, nsg)
-		for k, v := range observedComposed(nameDBSystem, db) {
-			observed[k] = v
-		}
-		objs, err := pgcluster.Generate(c, required(), observed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ops, _, _ := unstructured.NestedSlice(objs[nameDBSystem].(*unstructured.Unstructured).Object, "spec", "forProvider", "patchOperations")
-		if len(ops) != 1 || ops[0].(map[string]interface{})["selection"] != "instances[?id == 'ocid1.first']" {
-			t.Errorf("want ocid1.first still removed, got %v", ops)
-		}
-	})
+	// The provider leaves primaryDbInstanceId empty when it cannot read the primary, and a stale ID
+	// can name an instance OCI no longer lists.
+	for name, primary := range map[string]string{"no primary reported": "", "a primary that is not listed": "ocid1.gone"} {
+		t.Run(name+" removes nothing and keeps the count", func(t *testing.T) {
+			forProvider := generate(false, twoWithPrimary(primary))
+			if ops, ok := forProvider["patchOperations"]; ok {
+				t.Errorf("want no patch, got %v", ops)
+			}
+			if got, _ := toInt64(forProvider["instanceCount"]); got != 2 {
+				t.Errorf("want instanceCount kept at 2, got %v", forProvider["instanceCount"])
+			}
+		})
+	}
 	t.Run("no patch once OCI reports the wanted count", func(t *testing.T) {
 		if ops := compose(true, two); len(ops) != 0 {
 			t.Errorf("want no patch operations, got %v", ops)

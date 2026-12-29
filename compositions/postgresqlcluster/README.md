@@ -32,8 +32,8 @@ any edit, is refused.
 
 ## Known Limits of the OCI Backend
 
-The OCI backend composes a `PsqlDbSystem` through crossplane-provider-oci v2.0.0, which embeds
-Terraform OCI provider 9.0.0. These limits come from that provider and stay until it is upgraded.
+The OCI backend composes a `PsqlDbSystem` through crossplane-provider-oci v2.2.1, which embeds
+Terraform OCI provider 9.16.0. These limits come from that provider and stay until it is upgraded.
 
 **A provider restart during a create leaves a second DB system.**
 
@@ -49,23 +49,6 @@ until the new one is active, the managed resource still names the deleted OCID.
 Find a leftover by its freeform tag `entigo-resource`, `<namespace>-<cluster>`: a DB system with the
 tag whose OCID no `PsqlDbSystem` names in `crossplane.io/external-name` is one. Upstream:
 [crossplane/upjet#561](https://github.com/crossplane/upjet/issues/561).
-
-**A password reset leaves a DB system that never scaled out of sync.**
-
-1. A cluster runs without having added or removed an instance since it was created.
-2. Its password changes: someone edits the password Secret, or the function generates a new one
-   because the Secret was deleted while the DB system was being created.
-3. The provider resets the password in OCI, then sends an empty instance patch, which OCI refuses.
-4. The DB system stays `Synced: False` and the cluster `Ready: False`. Every retry resets the
-   password again; later changes still reach OCI.
-
-Taking over a DB system that never scaled has the same effect: the takeover's update reaches OCI,
-then the empty patch is refused and the DB system stays `Synced: False`. Whether the toggle below
-clears it there is untested.
-
-A DB system that has added or removed an instance since its creation is not affected, so turning
-`highAvailability` on and off once clears a stuck one and keeps later password changes safe.
-Terraform OCI provider 9.11.0 skips the empty patch.
 
 **A client security group that briefly reports no OCID moves the others' rules.** The cluster's
 security group gets one rule per client security group in the deployment, keyed by its position in
@@ -89,12 +72,6 @@ the list.
 
 The tags can be read only through the managed resource, so the check cannot come first.
 
-**A major version change is refused.** Changing `spec.version` would replace the DB system; the
-in-place upgrade needs Terraform OCI provider 9.11.0. Upstream:
-[oracle/crossplane-provider-oci#156](https://github.com/oracle/crossplane-provider-oci/issues/156).
-
-**A failover during a scale-down can stall it.** OCI does not report which instance is primary and
-refuses to remove it. The function removes another instance after the refusal, but when the
-primary fails over in between, the second removal is refused as well. Turning high availability on
-and off again clears it. Upstream:
-[oracle/crossplane-provider-oci#157](https://github.com/oracle/crossplane-provider-oci/issues/157).
+**A major version change is refused.** The provider upgrades a DB system in place, but OCI refuses
+the upgrade in the EU Sovereign Cloud with `403-NotAllowed, DbSystem upgrade feature is not
+supported for compartmentId`, so `spec.version` cannot change.

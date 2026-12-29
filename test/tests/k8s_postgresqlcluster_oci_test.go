@@ -125,25 +125,12 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 	const statusRetries = 90
 
 	// The provider applies changes made while it is busy with another once that one is done, so the
-	// backup and referenced-config changes run alongside the rest. Passwords follow the
-	// high-availability switch, which keeps a password reset from leaving the DB system out of sync,
-	// and users and databases follow both, as a failover or a password change breaks their
-	// connections.
+	// backup and referenced-config changes run alongside the rest. Passwords change before the DB
+	// system ever adds an instance, and users and databases follow the high-availability switch, as
+	// a failover or a password change breaks their connections.
 	t.Run("parallel-tests", func(t *testing.T) {
-		t.Run("availability-passwords-users", func(t *testing.T) {
+		t.Run("passwords-availability-users", func(t *testing.T) {
 			t.Parallel()
-			t.Run("high-availability", func(t *testing.T) {
-				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":true}}`)
-				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "true", 90, 10*time.Second)
-				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
-				testPostgreSQLClusterConnect(t, cluster, ns)
-
-				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":false}}`)
-				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "false", 90, 10*time.Second)
-				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
-				testPostgreSQLClusterConnect(t, cluster, ns)
-			})
-
 			t.Run("password-kept", func(t *testing.T) {
 				// A deleted password Secret is restored from the admin Secret, so the password does not change.
 				before := getField(t, ns, "secret", PostgreSQLClusterSecret, ".data.password")
@@ -184,6 +171,21 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 					return "", err
 				})
 				require.NoError(t, err)
+			})
+
+			t.Run("high-availability", func(t *testing.T) {
+				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":true}}`)
+				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "true", 90, 10*time.Second)
+				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
+				testPostgreSQLClusterConnect(t, cluster, ns)
+
+				// The instance that stays is the primary the status reported before the removal.
+				primary := waitFieldNonEmpty(t, ns, OCIDBSystemKind, db, atProvider+".primaryDbInstanceId", statusRetries, 10*time.Second)
+				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":false}}`)
+				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "false", 90, 10*time.Second)
+				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
+				waitDBSystemField(t, ns, db, atProvider+".instances[*].id", primary, statusRetries)
+				testPostgreSQLClusterConnect(t, cluster, ns)
 			})
 
 			t.Run("users-and-databases", func(t *testing.T) { testPostgreSQLClusterContents(t, cluster, ns) })

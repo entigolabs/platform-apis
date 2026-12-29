@@ -57,8 +57,6 @@ const (
 	defaultBackupStartHourUTC = 2
 	// regionalDomains is how many availability domains a region needs for regional storage.
 	regionalDomains = 3
-	// refusedPrimaryAnnotation keeps the instance OCI refused to remove as the primary.
-	refusedPrimaryAnnotation = "database.entigo.com/refused-primary"
 	// passwordVersionAnnotation follows the password Secret's resourceVersion. The provider rereads
 	// the Secret only when the DB system changes or at its next poll, minutes later, while the
 	// admin Secret takes a new password at once; changing the DB system makes it apply the password
@@ -619,7 +617,7 @@ func dbSystem(in pgcluster.Input, cfg Config, net network, env Environment, name
 		"displayName":      displayName,
 		"dbVersion":        version,
 		"shape":            shape,
-		"instanceCount":    instances,
+		"instanceCount":    instanceCount(in.Observed, instances),
 		"storageDetails":   []interface{}{storage},
 		"managementPolicy": []interface{}{policy},
 		"networkDetails":   []interface{}{map[string]interface{}{"subnetId": subnetID, "nsgIds": nsgIDs}},
@@ -653,15 +651,11 @@ func dbSystem(in pgcluster.Input, cfg Config, net network, env Environment, name
 	} else if cfg.FromBackup != "" {
 		forProvider["source"] = []interface{}{map[string]interface{}{"sourceType": "BACKUP", "backupId": cfg.FromBackup}}
 	}
-	ops, refused := instancePatches(in.Observed, displayName, instances)
-	if len(ops) > 0 {
+	if ops := instancePatches(in.Observed, displayName, instances); len(ops) > 0 {
 		forProvider["patchOperations"] = ops
 	}
 	dbObj := managed(psqlAPIVersion, "PsqlDbSystem", name, in.Cluster.Namespace, env, forProvider)
 	annotations := map[string]string{}
-	if refused != "" {
-		annotations[refusedPrimaryAnnotation] = refused
-	}
 	// The provider keeps the OCID in its own state and records it in the external-name annotation
 	// only through late initialization, which the management policies below leave out. Without it,
 	// a restarted provider no longer finds the DB system: it creates another one, and deleting the
@@ -710,101 +704,87 @@ func dbSystem(in pgcluster.Input, cfg Config, net network, env Environment, name
 // count. OCI adds and removes instances only through PatchDbSystem, and the provider requires a
 // patch whenever instanceCount changes. The provider sends whatever patchOperations holds on every
 // update, so it is set only while OCI reports another count, and dropped once the count is reached.
-// Removal takes the newest instances, the highest-numbered first among those created together. OCI
-// does not say which instance is primary and refuses to remove it; the instance it refused is
-// skipped, and returned so the DB system keeps it in an annotation until the count is reached.
-func instancePatches(observed map[resource.Name]resource.ObservedComposed, name string, want int64) ([]interface{}, string) {
-	o, ok := observed[resource.Name(nameDBSystem)]
-	if !ok {
-		return nil, ""
-	}
-	count, found, _ := unstructured.NestedFieldNoCopy(o.Resource.Object, "status", "atProvider", "instanceCount")
-	if !found {
-		return nil, ""
-	}
-	have, ok := toInt64(count)
+// Removal takes the newest instances other than the primary, which OCI refuses to remove, the
+// highest-numbered first among those created together. While the status names no primary among the
+// instances, nothing is removed: the provider leaves primaryDbInstanceId empty when it cannot read it.
+func instancePatches(observed map[resource.Name]resource.ObservedComposed, name string, want int64) []interface{} {
+	have, instances, primary, ok := observedInstances(observed)
 	if !ok || have == want {
-		return nil, ""
+		return nil
 	}
-	instances, _, _ := unstructured.NestedSlice(o.Resource.Object, "status", "atProvider", "instances")
 	var ops []interface{}
 	if want > have {
 		for i := have; i < want; i++ {
 			ops = append(ops, map[string]interface{}{"operation": "INSERT", "selection": "instances",
 				"value": map[string]interface{}{"displayName": fmt.Sprintf("%s-%d", name, i+1)}})
 		}
-		return ops, ""
+		return ops
 	}
-	refused := o.Resource.GetAnnotations()[refusedPrimaryAnnotation]
-	if !hasInstance(instances, refused) {
-		refused = refusedPrimary(&o.Resource.Unstructured)
+	if primary == "" {
+		return nil
 	}
 	type instance struct{ id, created, name string }
-	var list []instance
+	var replicas []instance
 	for _, raw := range instances {
 		if m, ok := raw.(map[string]interface{}); ok {
 			id, _ := m["id"].(string)
 			created, _ := m["timeCreated"].(string)
 			name, _ := m["displayName"].(string)
-			if id != "" && id != refused {
-				list = append(list, instance{id, created, name})
+			if id != "" && id != primary {
+				replicas = append(replicas, instance{id, created, name})
 			}
 		}
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].created != list[j].created {
-			return list[i].created > list[j].created
+	sort.Slice(replicas, func(i, j int) bool {
+		if replicas[i].created != replicas[j].created {
+			return replicas[i].created > replicas[j].created
 		}
-		return list[i].name > list[j].name
+		return replicas[i].name > replicas[j].name
 	})
-	// One instance always stays: the last one listed, or the refused primary, which is not listed.
-	removable := len(list) - 1
-	if refused != "" {
-		removable = len(list)
-	}
-	for i := 0; i < int(have-want) && i < removable; i++ {
+	for i := 0; i < int(have-want) && i < len(replicas); i++ {
 		ops = append(ops, map[string]interface{}{"operation": "REMOVE",
-			"selection": fmt.Sprintf("instances[?id == '%s']", list[i].id)})
+			"selection": fmt.Sprintf("instances[?id == '%s']", replicas[i].id)})
 	}
-	return ops, refused
+	return ops
 }
 
-func hasInstance(instances []interface{}, id string) bool {
+// instanceCount returns the instanceCount to set: the wanted count, or the observed one while a
+// removal waits for the primary, since the provider refuses an instanceCount change without a patch.
+func instanceCount(observed map[resource.Name]resource.ObservedComposed, want int64) int64 {
+	have, _, primary, ok := observedInstances(observed)
+	if ok && want < have && primary == "" {
+		return have
+	}
+	return want
+}
+
+// observedInstances returns the instance count, the instances and the primary instance OCI reports
+// for the DB system. The primary is empty unless it is one of the listed instances.
+func observedInstances(observed map[resource.Name]resource.ObservedComposed) (int64, []interface{}, string, bool) {
+	o, ok := observed[resource.Name(nameDBSystem)]
+	if !ok {
+		return 0, nil, "", false
+	}
+	count, found, _ := unstructured.NestedFieldNoCopy(o.Resource.Object, "status", "atProvider", "instanceCount")
+	if !found {
+		return 0, nil, "", false
+	}
+	have, ok := toInt64(count)
+	if !ok {
+		return 0, nil, "", false
+	}
+	instances, _, _ := unstructured.NestedSlice(o.Resource.Object, "status", "atProvider", "instances")
+	primary, _, _ := unstructured.NestedString(o.Resource.Object, "status", "atProvider", "primaryDbInstanceId")
+	listed := false
 	for _, raw := range instances {
-		if m, ok := raw.(map[string]interface{}); ok && id != "" && m["id"] == id {
-			return true
+		if m, ok := raw.(map[string]interface{}); ok && primary != "" && m["id"] == primary {
+			listed = true
 		}
 	}
-	return false
-}
-
-// refusedPrimary returns the instance a REMOVE targeted when OCI refused it as the primary. It is
-// read only until the DB system records it: the provider repeats its last error after starting the
-// next update, so the refusal still shows once patchOperations names another instance.
-func refusedPrimary(db *unstructured.Unstructured) string {
-	conditions, _, _ := unstructured.NestedSlice(db.Object, "status", "conditions")
-	refused := false
-	for _, raw := range conditions {
-		if c, ok := raw.(map[string]interface{}); ok && c["type"] == "Synced" && c["status"] == "False" {
-			msg, _ := c["message"].(string)
-			refused = strings.Contains(msg, "Primary dbInstance can not be removed")
-		}
+	if !listed {
+		primary = ""
 	}
-	if !refused {
-		return ""
-	}
-	ops, _, _ := unstructured.NestedSlice(db.Object, "spec", "forProvider", "patchOperations")
-	for _, raw := range ops {
-		if op, ok := raw.(map[string]interface{}); ok && op["operation"] == "REMOVE" {
-			sel, _ := op["selection"].(string)
-			if i := strings.Index(sel, "'"); i >= 0 {
-				if j := strings.LastIndex(sel, "'"); j > i {
-					return sel[i+1 : j]
-				}
-			}
-		}
-	}
-	return ""
+	return have, instances, primary, true
 }
 
 func toInt64(v interface{}) (int64, bool) {
