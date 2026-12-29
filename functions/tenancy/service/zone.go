@@ -92,7 +92,7 @@ type zoneGenerator struct {
 	roleMappings    map[string][]string
 	projectRoles    []argocd.ProjectRole
 	settings        apis.Authz
-	// spotToleration adds the toleration for the taint AKS puts on every Spot node, see spotTolerationMutation
+	// spotToleration adds the toleration for the taint AKS puts on every Spot node, see withTolerations
 	spotToleration bool
 }
 
@@ -713,7 +713,7 @@ func (g zoneGenerator) getMutatingPolicy(namespaceName, pool string) client.Obje
 				Name:       "namespace-filter",
 				Expression: `object.metadata.namespace == "` + namespaceName + `"`,
 			}},
-			Mutations: g.withSpotToleration([]admissionregistrationv1alpha1.Mutation{
+			Mutations: g.withTolerations([]admissionregistrationv1alpha1.Mutation{
 				{
 					PatchType: admissionregistrationv1alpha1.PatchTypeJSONPatch,
 					JSONPatch: &admissionregistrationv1alpha1.JSONPatch{
@@ -738,35 +738,51 @@ func (g zoneGenerator) getMutatingPolicy(namespaceName, pool string) client.Obje
 	}
 }
 
-// withSpotToleration appends spotTolerationMutation where the Zone's Spot nodes are tainted. AKS
-// taints every Spot node and the taint cannot be removed, while the nodeSelector alone already
-// keeps the pods in their Zone and pool, so the toleration only admits them to Spot nodes they
-// select, as on AWS and OCI, where Spot nodes carry no taint.
-func (g zoneGenerator) withSpotToleration(mutations []admissionregistrationv1alpha1.Mutation) []admissionregistrationv1alpha1.Mutation {
-	if !g.spotToleration {
+// withTolerations appends a mutation that makes the pods tolerate the taints of the Zone's own nodes:
+// the Zone taint while taintZoneNodes is on, and the one AKS puts on every Spot node, which cannot
+// be removed. The nodeSelector already keeps the pods in their Zone and pool, so a toleration only
+// admits them to nodes they select.
+func (g zoneGenerator) withTolerations(mutations []admissionregistrationv1alpha1.Mutation) []admissionregistrationv1alpha1.Mutation {
+	var taints [][2]string
+	if g.env.TaintZoneNodes {
+		taints = append(taints, [2]string{base.TenancyZoneLabel, g.zone.Name})
+	}
+	if g.spotToleration {
+		taints = append(taints, [2]string{azureSpotTaintKey, azureSpotTaintValue})
+	}
+	if len(taints) == 0 {
 		return mutations
 	}
 	return append(mutations, admissionregistrationv1alpha1.Mutation{
 		PatchType: admissionregistrationv1alpha1.PatchTypeJSONPatch,
-		JSONPatch: &admissionregistrationv1alpha1.JSONPatch{Expression: spotTolerationMutation},
+		JSONPatch: &admissionregistrationv1alpha1.JSONPatch{Expression: tolerationsMutation(taints...)},
 	})
 }
 
-var spotTolerationMutation = fmt.Sprintf(`!has(object.spec.tolerations) ?
-[
+// tolerationsMutation adds a NoSchedule toleration for every key and value pair the pod does not
+// tolerate yet. It is one expression for all of them, so that creating the list and appending to
+// it happen in a single patch.
+func tolerationsMutation(taints ...[2]string) string {
+	expression := `(has(object.spec.tolerations) ? [] : [
   JSONPatch{
     op: "add",
     path: "/spec/tolerations",
-    value: [%[1]s]
+    value: []
   }
-] : object.spec.tolerations.exists(t, has(t.key) && t.key == "%[2]s") ? [] : [
+])`
+	for _, taint := range taints {
+		expression += fmt.Sprintf(` + (
+  has(object.spec.tolerations) && object.spec.tolerations.exists(t,
+    has(t.key) && t.key == "%[1]s" && (!has(t.value) || t.value == "%[2]s")) ? [] : [
   JSONPatch{
     op: "add",
     path: "/spec/tolerations/-",
-    value: %[1]s
+    value: Object.spec.tolerations{key: "%[1]s", operator: "Equal", value: "%[2]s", effect: "NoSchedule"}
   }
-]`, fmt.Sprintf(`Object.spec.tolerations{key: "%s", operator: "Equal", value: "%s", effect: "NoSchedule"}`,
-	azureSpotTaintKey, azureSpotTaintValue), azureSpotTaintKey)
+])`, taint[0], taint[1])
+	}
+	return expression
+}
 
 func (g zoneGenerator) getLabelsMutatingPolicy(namespaceName string) client.Object {
 	return &policyv1.MutatingPolicy{

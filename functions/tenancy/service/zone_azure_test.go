@@ -122,7 +122,7 @@ func TestGenerateZoneObjectsAzure(t *testing.T) {
 		t.Fatalf("no nodeSelector policy for namespace app, objects: %v", keys(objs))
 	}
 	mutations, _, _ := unstructured.NestedSlice(policy.Object, "spec", "mutations")
-	if len(mutations) != 2 || nestedString(mutations[1].(map[string]any), "jsonPatch", "expression") != spotTolerationMutation {
+	if len(mutations) != 2 || nestedString(mutations[1].(map[string]any), "jsonPatch", "expression") != tolerationsMutation([2]string{azureSpotTaintKey, azureSpotTaintValue}) {
 		t.Errorf("the nodeSelector policy has no Spot toleration mutation: %v", mutations)
 	}
 }
@@ -311,16 +311,35 @@ func TestAzureNodePoolNames(t *testing.T) {
 	}
 }
 
-func TestSpotTolerationMutation(t *testing.T) {
+func TestTaintZoneNodes(t *testing.T) {
+	g := azureGenerator(azureZone())
+	g.env.TaintZoneNodes = true
+	mutations := g.getMutatingPolicy("app", "").(*policyv1.MutatingPolicy).Spec.Mutations
+	if len(mutations) != 2 || !strings.Contains(mutations[1].JSONPatch.Expression, `key: "tenancy.entigo.com/zone"`) {
+		t.Errorf("the nodeSelector policy has no Zone toleration mutation: %v", mutations)
+	}
+	g.env.OCIProvider, g.env.SecurityGroup = "oci", "nsg"
+	if err := g.env.ValidateFor(apis.CloudProviderOCI, apis.Authz{}); err == nil || !strings.Contains(err.Error(), "taintZoneNodes") {
+		t.Errorf("OCI must refuse taintZoneNodes, got %v", err)
+	}
+}
+
+func TestTolerationsMutation(t *testing.T) {
+	zone := map[string]any{"key": "tenancy.entigo.com/zone", "operator": "Equal", "value": "team", "effect": "NoSchedule"}
+	otherZone := map[string]any{"key": "tenancy.entigo.com/zone", "operator": "Equal", "value": "other", "effect": "NoSchedule"}
+	anyZone := map[string]any{"key": "tenancy.entigo.com/zone", "operator": "Exists"}
 	spot := map[string]any{"key": azureSpotTaintKey, "operator": "Equal", "value": azureSpotTaintValue, "effect": "NoSchedule"}
 	other := map[string]any{"key": "dedicated", "operator": "Exists"}
 	tests := map[string]struct {
 		tolerations []any
 		want        []any
 	}{
-		"no tolerations":    {want: []any{spot}},
-		"other toleration":  {tolerations: []any{other}, want: []any{other, spot}},
-		"already tolerated": {tolerations: []any{other, spot}, want: []any{other, spot}},
+		"no tolerations":    {want: []any{zone, spot}},
+		"other toleration":  {tolerations: []any{other}, want: []any{other, zone, spot}},
+		"already tolerated": {tolerations: []any{other, spot, zone}, want: []any{other, spot, zone}},
+		"one tolerated":     {tolerations: []any{spot}, want: []any{spot, zone}},
+		"key tolerated":     {tolerations: []any{anyZone}, want: []any{anyZone, spot}},
+		"other zone":        {tolerations: []any{otherZone}, want: []any{otherZone, zone, spot}},
 	}
 	env, err := cel.NewEnv(
 		common.ResolverEnvOption(&mutation.DynamicTypeResolver{}),
@@ -329,7 +348,8 @@ func TestSpotTolerationMutation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cel env: %v", err)
 	}
-	ast, iss := env.Compile(spotTolerationMutation)
+	ast, iss := env.Compile(tolerationsMutation(
+		[2]string{"tenancy.entigo.com/zone", "team"}, [2]string{azureSpotTaintKey, azureSpotTaintValue}))
 	if iss.Err() != nil {
 		t.Fatalf("compile: %v", iss.Err())
 	}
