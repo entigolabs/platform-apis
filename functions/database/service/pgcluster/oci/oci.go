@@ -66,6 +66,8 @@ const (
 	// A DB system the platform created has none. The entry's id must match it on every reconcile, so
 	// no edit, such as a ref pointed at another object, moves the cluster to another DB system.
 	existingIDAnnotation = "database.entigo.com/existing-id"
+	// deletedState is the state of a removed instance, which the status keeps listing.
+	deletedState = "DELETED"
 )
 
 // Environment is the OCI part of the deployment's database settings: the provider configuration,
@@ -707,6 +709,7 @@ func dbSystem(in pgcluster.Input, cfg Config, net network, env Environment, name
 // Removal takes the newest instances other than the primary, which OCI refuses to remove, the
 // highest-numbered first among those created together. While the status names no primary among the
 // instances, nothing is removed: the provider leaves primaryDbInstanceId empty when it cannot read it.
+// The status keeps a removed instance with the state DELETED, and it is skipped.
 func instancePatches(observed map[resource.Name]resource.ObservedComposed, name string, want int64) []interface{} {
 	have, instances, primary, ok := observedInstances(observed)
 	if !ok || have == want {
@@ -726,7 +729,7 @@ func instancePatches(observed map[resource.Name]resource.ObservedComposed, name 
 	type instance struct{ id, created, name string }
 	var replicas []instance
 	for _, raw := range instances {
-		if m, ok := raw.(map[string]interface{}); ok {
+		if m, ok := raw.(map[string]interface{}); ok && m["state"] != deletedState {
 			id, _ := m["id"].(string)
 			created, _ := m["timeCreated"].(string)
 			name, _ := m["displayName"].(string)
@@ -759,7 +762,7 @@ func instanceCount(observed map[resource.Name]resource.ObservedComposed, want in
 }
 
 // observedInstances returns the instance count, the instances and the primary instance OCI reports
-// for the DB system. The primary is empty unless it is one of the listed instances.
+// for the DB system. The primary is empty unless it is one of the listed instances that is not deleted.
 func observedInstances(observed map[resource.Name]resource.ObservedComposed) (int64, []interface{}, string, bool) {
 	o, ok := observed[resource.Name(nameDBSystem)]
 	if !ok {
@@ -777,7 +780,7 @@ func observedInstances(observed map[resource.Name]resource.ObservedComposed) (in
 	primary, _, _ := unstructured.NestedString(o.Resource.Object, "status", "atProvider", "primaryDbInstanceId")
 	listed := false
 	for _, raw := range instances {
-		if m, ok := raw.(map[string]interface{}); ok && primary != "" && m["id"] == primary {
+		if m, ok := raw.(map[string]interface{}); ok && primary != "" && m["id"] == primary && m["state"] != deletedState {
 			listed = true
 		}
 	}

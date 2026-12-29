@@ -263,6 +263,16 @@ func TestInstanceCountChanges(t *testing.T) {
 			t.Errorf("want the instance other than the primary removed, got %v", ops)
 		}
 	})
+	t.Run("a deleted instance is not removed again", func(t *testing.T) {
+		ops := compose(false, map[string]interface{}{"instanceCount": float64(2), "primaryDbInstanceId": "ocid1.new", "instances": []interface{}{
+			map[string]interface{}{"id": "ocid1.first", "state": "ACTIVE", "timeCreated": "2026-11-25T08:00:00Z"},
+			map[string]interface{}{"id": "ocid1.removed", "state": "DELETED", "timeCreated": "2026-11-25T09:00:00Z"},
+			map[string]interface{}{"id": "ocid1.new", "state": "ACTIVE", "timeCreated": "2026-11-25T10:00:00Z"},
+		}})
+		if len(ops) != 1 || ops[0].(map[string]interface{})["selection"] != "instances[?id == 'ocid1.first']" {
+			t.Errorf("want the active non-primary instance removed, got %v", ops)
+		}
+	})
 	// The provider leaves primaryDbInstanceId empty when it cannot read the primary, and a stale ID
 	// can name an instance OCI no longer lists.
 	for name, primary := range map[string]string{"no primary reported": "", "a primary that is not listed": "ocid1.gone"} {
