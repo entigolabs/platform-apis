@@ -647,11 +647,11 @@ functions:
   function-go-templating:
     install: true
     image: xpkg.upbound.io/crossplane-contrib/function-go-templating
-    tag: v0.13.3@sha256:583ec9f23a14bc4834e4dd4db9ea97fbe92b44828c30f7c79ed6443bca06008b
+    tag: v0.13.4@sha256:ce0576044829a05435774a7c8db49a13a034550086e66292215364e1ff514454
   function-auto-ready:
     install: true
     image: xpkg.upbound.io/crossplane-contrib/function-auto-ready
-    tag: v0.7.5@sha256:28feeeb3309b63657bb37b1de32956ebf963f44d3bc71a0ce7d042b4a127ec6b
+    tag: v0.7.6@sha256:047e44aaa2c15ecf75422ed81dbcac9d1c84207055c0d49cd0f1c9c013c261e0
   function-sequencer:
     install: false
     image: xpkg.upbound.io/crossplane-contrib/function-sequencer
@@ -659,7 +659,7 @@ functions:
   function-patch-and-transform:
     install: false
     image: xpkg.upbound.io/crossplane-contrib/function-patch-and-transform
-    tag: v0.11.3@sha256:66a95d9bda6639278b8cb65eeb6ae56a4514655cd28908b14ff24dddbaf821aa
+    tag: v0.11.4@sha256:ba0f9df91c4664341da5181237c023d1a236843515107595b609b7b1d8f110b8
 
 extraFunctions: []
 #  - name: function-foo
