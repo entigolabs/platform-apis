@@ -74,6 +74,7 @@ const (
 	BAppsApplicationName   = "b-apps"
 	BDeniedApplicationName = "b-denied"
 	AuthzTestUser          = "oidc:e2e-zone-authz"
+	GroupRoleTestUser      = "e2e-zone-role"
 	ArgoCDRBACConfig       = "argocd-rbac-cm"
 	AppProjectKind         = "appprojects.argoproj.io"
 	RoleGrantKind          = "rolegrants.authz.entigo.com"
