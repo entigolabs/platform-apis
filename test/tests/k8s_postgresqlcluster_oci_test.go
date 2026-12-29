@@ -179,12 +179,13 @@ func testPostgreSQLClusterOCI(t *testing.T, cluster *terrak8s.KubectlOptions) {
 				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
 				testPostgreSQLClusterConnect(t, cluster, ns)
 
-				// The instance that stays is the primary the status reported before the removal.
+				// The instance that stays is the primary the status reported before the removal. The status
+				// keeps the removed instance, with the state DELETED.
 				primary := waitFieldNonEmpty(t, ns, OCIDBSystemKind, db, atProvider+".primaryDbInstanceId", statusRetries, 10*time.Second)
 				patch(t, PostgreSQLClusterKind, PostgreSQLClusterName, `{"spec":{"highAvailability":false}}`)
 				waitFieldEquals(t, ns, PostgreSQLClusterKind, PostgreSQLClusterName, ".status.highAvailability", "false", 90, 10*time.Second)
 				waitFieldEquals(t, ns, OCIDBSystemKind, db, ".spec.forProvider.patchOperations", "", 30, 10*time.Second)
-				waitDBSystemField(t, ns, db, atProvider+".instances[*].id", primary, statusRetries)
+				waitDBSystemField(t, ns, db, atProvider+`.instances[?(@.state!="DELETED")].id`, primary, statusRetries)
 				testPostgreSQLClusterConnect(t, cluster, ns)
 			})
 
