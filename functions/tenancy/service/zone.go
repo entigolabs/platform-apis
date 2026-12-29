@@ -164,6 +164,12 @@ func GenerateZoneObjects(
 			return nil, err
 		}
 		return azure.generate()
+	case apis.CloudProviderGoogle:
+		google, err := newGoogleZoneGenerator(generator)
+		if err != nil {
+			return nil, err
+		}
+		return google.generate()
 	}
 	aws, err := newAWSZoneGenerator(generator)
 	if err != nil {

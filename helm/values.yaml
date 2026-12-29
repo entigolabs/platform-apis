@@ -1,5 +1,5 @@
 global:
-  # Cloud the cluster runs on, aws, oracle or azure. Selects which cloud's resources the zone
+  # Cloud the cluster runs on, aws, oracle, azure or google. Selects which cloud's resources the zone
   # function creates for a Zone's pools.
   cloudProvider: aws
   # IDs of the environment's KMS keys, supplied by the infralib agent from optional
@@ -290,6 +290,10 @@ zone:
     oracleProvider: "crossplane-oracle"
     # crossplane-azure's ClusterProviderConfig, also the namespace of its observers
     azureProvider: "crossplane-azure"
+    googleProvider: "crossplane-google"
+    # Google only: ranges load balancers reach Zone Pods from, plus the VPC's proxy-only subnets.
+    loadBalancerCidrs: ["130.211.0.0/22", "35.191.0.0/16"]
+    proxySubnetCidrs: ""
     # User groups that get a role in every Zone. A Zone can add its own groups with
     # spec.roleMapping, which applies only to that Zone's Namespaces.
     roleMapping:
@@ -369,7 +373,7 @@ zone:
   # opens nothing rather than everything.
   istioServiceEntries:
     # Destinations a Zone may reach while granularEgress is on, as Istio ServiceEntries. Each list
-    # below renders under a prefix of its own - platform-apis-subnet-, -extra-subnet-, -aws-, -oci-
+    # below renders under a prefix of its own - platform-apis-subnet-, -extra-subnet-, -aws-, -oci-, -google-
     # and -extra-host- - so a name chosen in one list can never collide with a name from another, and
     # the prefix says which list an entry came from when reading them back out of the cluster.
     #
@@ -591,6 +595,36 @@ zone:
           hosts: ["logging.{region}.oci.{domain}", "ingestion.logging.{region}.oci.{domain}"]
         - name: monitoring
           hosts: ["telemetry.{region}.{domain}"]
+    # Google Cloud APIs every Zone can reach, rendered when global.cloudProvider is google.
+    googleApis:
+      # The metadata server, where Workload Identity Pods get their token.
+      metadataServer:
+        address: "169.254.169.254"
+        ports:
+          - {number: 80, name: tcp-metadata, protocol: TCP}
+      services:
+        - name: iamcredentials
+          hosts: ["iamcredentials.googleapis.com"]
+        - name: sts
+          hosts: ["sts.googleapis.com"]
+        - name: oauth2
+          hosts: ["oauth2.googleapis.com"]
+        - name: storage
+          hosts: ["storage.googleapis.com"]
+        - name: artifactregistry
+          hosts: ["artifactregistry.googleapis.com"]
+        - name: secretmanager
+          hosts: ["secretmanager.googleapis.com"]
+        - name: kms
+          hosts: ["cloudkms.googleapis.com"]
+        - name: sqladmin
+          hosts: ["sqladmin.googleapis.com"]
+        - name: pubsub
+          hosts: ["pubsub.googleapis.com"]
+        - name: logging
+          hosts: ["logging.googleapis.com"]
+        - name: monitoring
+          hosts: ["monitoring.googleapis.com"]
   # The infralib Zone is created by this chart and holds the Namespaces of the platform itself.
   infralibZone:
     # Labels added to the infralib Zone object. Setting tenancy.entigo.com/default-zone: "true"

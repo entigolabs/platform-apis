@@ -152,6 +152,11 @@ rules:
   resources: ["*"]
   verbs: ["get", "watch", "list"]
 {{- end }}
+{{- if eq .Values.global.cloudProvider "google" }}
+- apiGroups: ["container.gcp.m.upbound.io"]
+  resources: ["*"]
+  verbs: ["get", "watch", "list"]
+{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -401,6 +406,10 @@ data:
 {{- if eq .Values.global.cloudProvider "azure" }}
   azureProvider: {{ .Values.zone.environmentConfig.azureProvider }}
 {{- end }}
+{{- if eq .Values.global.cloudProvider "google" }}
+  googleProvider: {{ .Values.zone.environmentConfig.googleProvider }}
+  loadBalancerCidrs: {{ concat (include "platform-apis.normalizeCidrs" .Values.zone.environmentConfig.loadBalancerCidrs | fromJsonArray) (include "platform-apis.normalizeCidrs" .Values.zone.environmentConfig.proxySubnetCidrs | fromJsonArray) | toJson }}
+{{- end }}
 {{- if .Values.authz.enabled }}
 {{- else }}
   {{- if $mergedRoleMapping }}
@@ -544,7 +553,7 @@ rules:
 - apiGroups: ["queue.entigo.com"]
   resources: ["topics", "kafkausers"]
   verbs: ["get", "list", "watch"]
-- apiGroups: [{{ with get (dict "aws" "aws.m.upbound.io" "oracle" "oci.m.upbound.io" "azure" "azure.m.upbound.io") .Values.global.cloudProvider }}{{ . | quote }}, {{ end }}"postgresql.sql.m.crossplane.io", "mysql.sql.m.crossplane.io", "kafka.m.crossplane.io"]
+- apiGroups: [{{ with get (dict "aws" "aws.m.upbound.io" "oracle" "oci.m.upbound.io" "azure" "azure.m.upbound.io" "google" "gcp.m.upbound.io") .Values.global.cloudProvider }}{{ . | quote }}, {{ end }}"postgresql.sql.m.crossplane.io", "mysql.sql.m.crossplane.io", "kafka.m.crossplane.io"]
   resources: ["providerconfigusages"]
   verbs: ["get", "list", "watch"]
 {{- if .Values.authz.enabled }}
@@ -1229,6 +1238,9 @@ spec:
 {{- end }}
 {{- if eq .Values.global.cloudProvider "azure" }}
   {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "azure.m.upbound.io"             "version" "v1beta1"  "name" "azure") }}
+{{- end }}
+{{- if eq .Values.global.cloudProvider "google" }}
+  {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "gcp.m.upbound.io"               "version" "v1beta1"  "name" "gcp") }}
 {{- end }}
 {{- if or .Values.postgresql.install .Values.postgresqlcluster.install }}
   {{- $providerConfigUsages = append $providerConfigUsages (dict "group" "postgresql.sql.m.crossplane.io" "version" "v1alpha1" "name" "postgresql") }}

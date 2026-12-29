@@ -37,6 +37,8 @@ var (
 	ociRolloutTarget = rolloutTarget{kind: OCINodePoolKind, stateField: "state", nodesField: "nodes",
 		fields: []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}}
 	azureRolloutTarget = rolloutTarget{kind: AzureNodePoolKind, fields: []string{"orchestratorVersion", "osSku", "vmSize"}}
+
+	googleRolloutTarget = rolloutTarget{kind: GoogleNodePoolKind, fields: []string{"version", "nodeLocations", "nodeConfig"}}
 )
 
 type rolloutZoneData struct {

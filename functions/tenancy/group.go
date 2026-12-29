@@ -29,6 +29,7 @@ const (
 	azureContainerServiceApiVersion = "containerservice.azure.m.upbound.io/v1beta1"
 	azureNetworkApiVersion          = "network.azure.m.upbound.io/v1beta1"
 	azureALBApiVersion              = "alb.networking.azure.io/v1"
+	googleContainerApiVersion       = "container.gcp.m.upbound.io/v1beta1"
 	infralibZone                    = "infralib"
 )
 
@@ -112,6 +113,8 @@ func (g *GroupImpl) GetRequiredResources(compositeResource *composite.Unstructur
 			maps.Copy(resources, ociSelectors(env))
 		case apis.CloudProviderAzure:
 			maps.Copy(resources, azureSelectors(zone.Name, env))
+		case apis.CloudProviderGoogle:
+			maps.Copy(resources, googleSelectors(zone.Name, env))
 		default:
 			maps.Copy(resources, awsSelectors(zone.Name, env))
 		}
@@ -274,6 +277,31 @@ func azureSelectors(zoneName string, env apis.Environment) map[string]*fnv1.Reso
 			Kind:       "ApplicationLoadBalancer",
 			ApiVersion: azureALBApiVersion,
 			Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{}}},
+		},
+	}
+}
+
+func googleSelectors(zoneName string, env apis.Environment) map[string]*fnv1.ResourceSelector {
+	return map[string]*fnv1.ResourceSelector{
+		service.ClusterKey: {
+			Kind:       "Cluster",
+			ApiVersion: googleContainerApiVersion,
+			Namespace:  &env.GoogleProvider,
+			Match:      &fnv1.ResourceSelector_MatchName{MatchName: env.Cluster},
+		},
+		service.TemplateNodePoolKey: {
+			Kind:       "NodePool",
+			ApiVersion: googleContainerApiVersion,
+			Namespace:  &env.GoogleProvider,
+			Match:      &fnv1.ResourceSelector_MatchName{MatchName: service.TemplateNodePoolName},
+		},
+		service.NodeGroupsKey: {
+			Kind:       "NodePool",
+			ApiVersion: googleContainerApiVersion,
+			Namespace:  &env.GoogleProvider,
+			Match: &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{Labels: map[string]string{
+				"crossplane.io/composite": zoneName,
+			}}},
 		},
 	}
 }

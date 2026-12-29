@@ -105,10 +105,11 @@ spec:
                                 - oci/ocpus
                                 - oci/memory-gb
                                 - oci/image
+                                - google/preserve-kubernetes-version
                             # Single value - accepts string or integer
                             value:
                               x-kubernetes-int-or-string: true
-                              description: Single value for capacity-type, min-size, max-size, desired-size, or ami-release-version. Can be string or integer.
+                              description: Single value for capacity-type, min-size, max-size, desired-size, ami-release-version, or google/preserve-kubernetes-version. Can be string or integer.
                             # Array of values - used for instance-type, zone
                             values:
                               type: array

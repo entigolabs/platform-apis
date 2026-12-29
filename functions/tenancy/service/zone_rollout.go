@@ -42,12 +42,17 @@ var (
 	ociNodePoolRolloutFields = []string{"kubernetesVersion", "nodeSourceDetails", "nodeShape", "nodeShapeConfig"}
 	// AKS replaces the nodes for these, by an upgrade or through the temporary pool.
 	azureNodePoolRolloutFields = []string{"orchestratorVersion", "osSku", "vmSize", "vnetSubnetId", "zones"}
+	// GKE replaces the nodes for these, in nodeConfig for the machine type, disk, image and resource labels.
+	googleNodePoolRolloutFields = []string{"version", "nodeLocations", "nodeConfig"}
+	googleNodePoolExactFields   = []string{"nodeConfig"}
 )
 
 type nodePoolRollout struct {
 	log logging.Logger
 	// fields under spec.forProvider whose change replaces nodes
 	fields []string
+	// those of fields whose spec value is all generated, so a key gone from one is a change too
+	exactFields []string
 	// whether removing one of the fields replaces nodes too. Only for resources without late
 	// initialization, whose spec holds no fields the provider filled in.
 	removals bool
@@ -201,10 +206,14 @@ func (g *rolloutGate) release(i int) bool {
 
 func (r nodePoolRollout) isApplied(desired, observed *unstructured.Unstructured) bool {
 	return fieldsContained(desired, observed, r.fields, forProviderPath, forProviderPath) &&
+		fieldsContained(observed, desired, r.exactFields, forProviderPath, forProviderPath) &&
 		(!r.removals || !fieldsRemoved(desired, observed, r.fields, forProviderPath, forProviderPath))
 }
 
 func (r nodePoolRollout) hold(desired, observed *unstructured.Unstructured) {
+	for _, field := range r.exactFields {
+		unstructured.RemoveNestedField(desired.Object, append(slices.Clone(forProviderPath), field)...)
+	}
 	copyFields(desired, observed, r.fields)
 }
 

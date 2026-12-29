@@ -10,9 +10,10 @@ import (
 type CloudProvider string
 
 const (
-	CloudProviderAWS   CloudProvider = "aws"
-	CloudProviderOCI   CloudProvider = "oracle"
-	CloudProviderAzure CloudProvider = "azure"
+	CloudProviderAWS    CloudProvider = "aws"
+	CloudProviderOCI    CloudProvider = "oracle"
+	CloudProviderAzure  CloudProvider = "azure"
+	CloudProviderGoogle CloudProvider = "google"
 )
 
 type Environment struct {
@@ -27,9 +28,11 @@ type Environment struct {
 	ConfigKMSKeyArn                string             `json:"configKMSKeyArn,omitempty"`
 	DataKMSAlias                   string             `json:"dataKMSAlias"`
 	DataKMSKey                     string             `json:"dataKMSKey,omitempty"`
+	GoogleProvider                 string             `json:"googleProvider,omitempty"`
 	GranularEgress                 bool               `json:"granularEgress,omitempty"`
 	GranularEgressExclude          []string           `json:"granularEgressExclude,omitempty"`
 	GranularNamespaceNetworkPolicy bool               `json:"granularNamespaceNetworkPolicy,omitempty"`
+	LoadBalancerCIDRs              []string           `json:"loadBalancerCidrs,omitempty"`
 	NamespaceRole                  NamespaceRole      `json:"namespaceRole,omitempty"`
 	OCIProvider                    string             `json:"oracleProvider,omitempty"`
 	PodSecurity                    string             `json:"podSecurity"`
@@ -89,6 +92,10 @@ func (e Environment) ValidateFor(provider CloudProvider, settings Authz) error {
 	case CloudProviderAzure:
 		if e.AzureProvider == "" {
 			return errors.New("azureProvider is required")
+		}
+	case CloudProviderGoogle:
+		if e.GoogleProvider == "" {
+			return errors.New("googleProvider is required")
 		}
 	default:
 		if e.AWSProvider == "" {
