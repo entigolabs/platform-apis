@@ -569,19 +569,7 @@ func testKyvernoMyPolicy(t *testing.T, cluster *terrak8s.KubectlOptions) {
 
 ### Role-based tests
 
-Role-based tests authenticate as a specific IAM identity (contributor or maintainer) using `roleKubectlOptions`. They are gated on environment variables and skipped with an uppercase log message when credentials are not set:
-
-```go
-if contributorKeyID != "" && contributorSecret != "" {
-    t.Run("ContributorDeny", func(t *testing.T) {
-        t.Parallel()
-        contributor := roleKubectlOptions(t, cluster, contributorKeyID, contributorSecret)
-        testKyvernoContributorDeny(t, contributor)
-    })
-} else {
-    t.Logf("SKIPPING ContributorDeny: %s OR %s ENV VARS NOT SET", ContributorKeyIDEnv, ContributorSecretEnv)
-}
-```
+Role-based tests act as the contributor or maintainer, which `groupRoleKubectlOptions` provides. On EKS it signs in as the role IAM user with `roleKubectlOptions`, and returns nil, logging an uppercase `SKIPPING` message, when the credentials are not set. Other clusters accept no AWS IAM keys, so there it impersonates the `contributor` and `maintainer` groups the group-mode policies match on.
 
 The credentials are injected by `run-infralib-tests.yml` from GitHub secrets (`CONTRIBUTOR_AWS_ACCESS_KEY_ID`, `CONTRIBUTOR_AWS_SECRET_ACCESS_KEY`, `MAINTAINER_AWS_ACCESS_KEY_ID`, `MAINTAINER_AWS_SECRET_ACCESS_KEY`).
 
