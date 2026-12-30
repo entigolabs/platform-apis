@@ -136,7 +136,9 @@ func (g *rdsInstanceGenerator) buildPgRDSInstance() client.Object {
 		rdsInstance.Spec.ForProvider.ParameterGroupName = new("default." + family)
 	}
 
-	if family, ok := computeFamily("postgres", g.pgInstance.Spec.EngineVersion, g.engineVersionActual); ok {
+	// Named after the running version: on a major upgrade the provider then sends no option group, and
+	// RDS moves the instance to the new version's default group, which it creates only then.
+	if family, ok := computeFamily("postgres", g.engineVersionActual, g.pgInstance.Spec.EngineVersion); ok {
 		rdsInstance.Spec.ForProvider.OptionGroupName = new("default:postgres-" + strings.TrimPrefix(family, "postgres"))
 	}
 

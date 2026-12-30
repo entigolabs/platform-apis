@@ -266,6 +266,41 @@ func TestDatabaseFunction(t *testing.T) {
 				},
 			},
 		},
+		"PostgreSQLInstance/Major upgrade: Keep the running version's option group": {
+			Reason: "RDS creates a version's default option group only with the first instance of that version, so naming the new version's group during an upgrade fails with OptionGroupNotFoundFault. Keeping the running version's group leaves the change to RDS.",
+			Args: test.Args{
+				Req: &fnv1.RunFunctionRequest{
+					Observed: &fnv1.State{
+						Composite: &fnv1.Resource{
+							Resource: resource.MustStructJSON(`{"apiVersion": "database.entigo.com/v1alpha1", "kind": "PostgreSQLInstance", "metadata": {"name":"test-db","namespace":"testspace"}, "spec": {"allocatedStorage":20, "engineVersion": "17.2", "instanceType": "db.t3.micro"}}`),
+						},
+						Resources: map[string]*fnv1.Resource{
+							sgName:        withReadyStatus(fmt.Sprintf(sgResJson, sgName, sgName)),
+							sgIngressName: withReadyStatus(fmt.Sprintf(ingressResJson, sgIngressName, sgName)),
+							sgEgressName:  withReadyStatus(fmt.Sprintf(egressResJson, sgEgressName, sgName)),
+							pcName:        withReadyStatus(fmt.Sprintf(providerConfigJson, pcName)),
+							instanceName:  {Resource: resource.MustStructJSON(fmt.Sprintf(`{"apiVersion":"rds.aws.m.upbound.io/v1beta1","kind":"Instance","metadata":{"name":"%s","namespace":"testspace"},"status":{"atProvider":{"engineVersionActual":"16.4"}}}`, instanceName))},
+						},
+					},
+					RequiredResources: postgresRequiredResources(),
+				},
+			},
+			Want: test.Want{
+				Rsp: &fnv1.RunFunctionResponse{
+					Meta: &fnv1.ResponseMeta{Ttl: durationpb.New(response.DefaultTTL)},
+					Desired: &fnv1.State{
+						Resources: map[string]*fnv1.Resource{
+							sgName:        {Resource: resource.MustStructJSON(fmt.Sprintf(sgResJson, sgName, sgName)), Ready: 1},
+							sgIngressName: {Resource: resource.MustStructJSON(fmt.Sprintf(ingressResJson, sgIngressName, sgName)), Ready: 1},
+							sgEgressName:  {Resource: resource.MustStructJSON(fmt.Sprintf(egressResJson, sgEgressName, sgName)), Ready: 1},
+							pcName:        {Resource: resource.MustStructJSON(fmt.Sprintf(providerConfigJson, pcName)), Ready: 1},
+							instanceName:  {Resource: resource.MustStructJSON(strings.Replace(fmt.Sprintf(instanceResJson, instanceName, snapshotName, instanceName, sgName), `"optionGroupName":"default:postgres-17"`, `"optionGroupName":"default:postgres-16"`, 1)), Ready: 2},
+						},
+					},
+					Requirements: postgresExpectedRequirements(),
+				},
+			},
+		},
 		"PostgreSQLInstance/Single AZ: Keep the zone AWS assigned to the instance": {
 			Reason: "With multiAZ off the instance must stay in its observed zone instead of being forced into zone 'a'.",
 			Args: test.Args{
