@@ -1,6 +1,7 @@
 package service
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -643,6 +644,31 @@ func TestGoogleNodePoolsFollowTheClusterAgainOneAtATime(t *testing.T) {
 	}
 	if got := googleVersion(pools[secondKey]); got != nil {
 		t.Errorf("the second pool is moved to version %v while the first rolls", got)
+	}
+}
+
+func TestGoogleTaintZoneNodes(t *testing.T) {
+	size := values("instance-type", "e2-standard-2")
+	firstKey, secondKey := GetGoogleNodePoolKey("first", false), GetGoogleNodePoolKey("second", false)
+	observed := googleObserved(t, googlePoolMaxSize3("first", size), googlePoolMaxSize3("second", size))
+	required := googleRequired()
+	required[ZoneNodesKey] = googleNodes(observed)
+	_ = unstructured.SetNestedField(required[base.EnvironmentKey][0].Resource.Object, true, "data", "taintZoneNodes")
+	taint := []any{map[string]any{"key": "tenancy.entigo.com/zone", "value": googleZone().Name, "effect": "NO_SCHEDULE"}}
+	taintOf := func(pools map[string]*unstructured.Unstructured, key string) []any {
+		got, _, _ := unstructured.NestedSlice(pools[key].Object, "spec", "forProvider", "nodeConfig", "taint")
+		return got
+	}
+	created := googleNodePools(t, required, nil, googlePoolMaxSize3("first", size))
+	if got := taintOf(created, firstKey); !reflect.DeepEqual(got, taint) {
+		t.Errorf("a new pool has taint %v, want %v", got, taint)
+	}
+	pools := googleNodePools(t, required, observed, googlePoolMaxSize3("first", size), googlePoolMaxSize3("second", size))
+	if got := taintOf(pools, firstKey); !reflect.DeepEqual(got, taint) {
+		t.Errorf("the first existing pool has taint %v, want %v", got, taint)
+	}
+	if got := taintOf(pools, secondKey); got != nil {
+		t.Errorf("both pools were changed at once, the second has taint %v", got)
 	}
 }
 

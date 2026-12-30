@@ -245,6 +245,9 @@ func (g googleZoneGenerator) getNodePool(pool v1alpha1.Pool, spec googlePoolSpec
 	if tags := g.getNetworkTags(cluster, templateConfig); len(tags) > 0 {
 		nodeConfig["tags"] = tags
 	}
+	if g.env.TaintZoneNodes {
+		nodeConfig["taint"] = []any{map[string]any{"key": base.TenancyZoneLabel, "value": g.zone.Name, "effect": "NO_SCHEDULE"}}
+	}
 	forProvider := map[string]any{
 		"cluster":     cluster,
 		"location":    location,
