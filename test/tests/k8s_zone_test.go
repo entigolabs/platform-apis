@@ -19,6 +19,8 @@ type testZones struct {
 	secretStoreWrite                                               bool
 	// runs the node rollout test, which takes long enough to be run in one environment only
 	rollout bool
+	// zone.environmentConfig.taintZoneNodes of the environment
+	taintNodes bool
 	// the cloud the Zones run on; AWS when empty
 	cloud cloud
 	// overrides of the test charts' AWS defaults, left out of the chart values when empty

@@ -347,6 +347,9 @@ func (g azureZoneGenerator) getNodePool(pool v1alpha1.Pool, spec azurePoolSpec, 
 	name := azureVariantName(zonePool, spec.spot)
 	labels := g.getPoolLabels(zonePool)
 	var taints []any
+	if g.env.TaintZoneNodes {
+		taints = append(taints, fmt.Sprintf("%s=%s:NoSchedule", base.TenancyZoneLabel, g.zone.Name))
+	}
 	forProvider := map[string]any{
 		"kubernetesClusterId": clusterID,
 		"mode":                "User",

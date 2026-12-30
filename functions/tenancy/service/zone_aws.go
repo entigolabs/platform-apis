@@ -780,6 +780,13 @@ func (g awsZoneGenerator) getNodeGroup(pool v1alpha1.Pool, launchTemplateObj ec2
 			},
 		},
 	}
+	if g.env.TaintZoneNodes {
+		ng.Spec.ForProvider.Taint = []eksv1beta1.TaintParameters{{
+			Key:    base.StringPtr(base.TenancyZoneLabel),
+			Value:  &zoneName,
+			Effect: base.StringPtr("NO_SCHEDULE"),
+		}}
+	}
 	u, err := base.ToUnstructured(ng)
 	if err != nil {
 		return "", nil, err

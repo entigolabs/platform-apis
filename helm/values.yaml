@@ -210,6 +210,13 @@ zone:
     # External hosts are opened with Istio ServiceEntry objects. With granularEgress enabled a
     # ServiceEntry only applies to the Zone whose Namespace it was created in.
     granularEgress: false
+    # false: the nodes of a Zone only carry labels, and the pods of its Namespaces select them.
+    # A pod outside every Zone that sets no nodeSelector can still land on a Zone's nodes.
+    # true: the nodes are also tainted with tenancy.entigo.com/zone=<zone>:NoSchedule and every
+    # pod in the Zone's Namespaces gets the matching toleration, so nothing else is scheduled
+    # there. A DaemonSet that has to run on the Zone's nodes must tolerate the taint itself.
+    # Running pods are not evicted when this is turned on. Not supported on OCI.
+    taintZoneNodes: false
     # Zone names that keep the shared, unrestricted behaviour while granularEgress is enabled.
     granularEgressExclude: []
     # false: all Namespaces in the same Zone can reach each other.
