@@ -379,6 +379,7 @@ metadata:
 data:
   createAppsNamespace: {{ .Values.zone.environmentConfig.createAppsNamespace }}
   granularEgress: {{ .Values.zone.environmentConfig.granularEgress }}
+  taintZoneNodes: {{ .Values.zone.environmentConfig.taintZoneNodes }}
   {{- with .Values.zone.environmentConfig.granularEgressExclude }}
   granularEgressExclude:
     {{- toYaml . | nindent 4 }}

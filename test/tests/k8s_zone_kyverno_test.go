@@ -3,12 +3,16 @@ package test
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	terrak8s "github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/retry"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // testZoneKyverno runs live Kyverno policy e2e tests that mirror the static policy tests in
@@ -16,8 +20,9 @@ import (
 // running in the cluster.
 //
 // Role-based tests: in group mode (ContributorDeny, MaintainerNamespaceDeny, MaintainerInfralibZoneDeny)
-// they log in as the contributor and maintainer IAM users and are skipped when their env vars are not
-// set; in authz mode they impersonate the RoleGrant entries kept in kcp (testKyvernoAuthz).
+// they log in as the contributor and maintainer IAM users on EKS, skipped when their env vars are not
+// set, and impersonate the contributor and maintainer groups elsewhere; in authz mode they impersonate
+// the RoleGrant entries kept in kcp (testKyvernoAuthz).
 func testZoneKyverno(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) {
 	t.Run("zone-kyverno", func(t *testing.T) {
 		ensureKyvernoTestNamespace(t, cluster, z)
@@ -61,28 +66,16 @@ func testZoneKyverno(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones
 			testKyvernoAuthz(t, cluster, a, z)
 			return
 		}
-		if z.Cloud() != cloudAWS {
-			// the role users sign in with AWS IAM keys, which only an EKS cluster accepts
-			t.Logf("SKIPPING ContributorDeny, MaintainerNamespaceDeny AND MaintainerInfralibZoneDeny: they sign in to EKS")
-			return
-		}
-		contributorKeyID := os.Getenv(ContributorKeyIDEnv)
-		contributorSecret := os.Getenv(ContributorSecretEnv)
-		maintainerKeyID := os.Getenv(MaintainerKeyIDEnv)
-		maintainerSecret := os.Getenv(MaintainerSecretEnv)
-		if contributorKeyID != "" && contributorSecret != "" {
+		contributor, maintainer := groupRoleKubectlOptions(t, cluster, z)
+		if contributor != nil {
 			waitNamespaceRoleBinding(t, cluster, KyvernoTestNSName, "contributor")
 			t.Run("ContributorDeny", func(t *testing.T) {
 				t.Parallel()
-				contributor := roleKubectlOptions(t, cluster, contributorKeyID, contributorSecret)
 				testKyvernoContributorDeny(t, contributor, z)
 			})
-		} else {
-			t.Logf("SKIPPING ContributorDeny: %s OR %s ENV VARS NOT SET", ContributorKeyIDEnv, ContributorSecretEnv)
 		}
-		if maintainerKeyID != "" && maintainerSecret != "" {
+		if maintainer != nil {
 			waitNamespaceRoleBinding(t, cluster, KyvernoTestNSName, "maintainer")
-			maintainer := roleKubectlOptions(t, cluster, maintainerKeyID, maintainerSecret)
 			t.Run("MaintainerNamespaceDeny", func(t *testing.T) {
 				t.Parallel()
 				testKyvernoMaintainerNamespaceDeny(t, cluster, maintainer, z)
@@ -91,10 +84,29 @@ func testZoneKyverno(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones
 				t.Parallel()
 				testKyvernoMaintainerInfralibZoneDeny(t, cluster, maintainer)
 			})
-		} else {
-			t.Logf("SKIPPING MaintainerNamespaceDeny AND MaintainerInfralibZoneDeny: %s OR %s ENV VARS NOT SET", MaintainerKeyIDEnv, MaintainerSecretEnv)
 		}
 	})
+}
+
+// groupRoleKubectlOptions returns the contributor and maintainer of group mode, nil where one is not
+// available. On EKS they sign in as the role IAM users; other clusters accept no AWS IAM keys, so
+// they impersonate the contributor and maintainer groups the policies match on.
+func groupRoleKubectlOptions(t *testing.T, cluster *terrak8s.KubectlOptions, z testZones) (contributor, maintainer *terrak8s.KubectlOptions) {
+	if z.Cloud() != cloudAWS {
+		return impersonatedKubectlOptions(t, cluster, GroupRoleTestUser, "contributor"),
+			impersonatedKubectlOptions(t, cluster, GroupRoleTestUser, "maintainer")
+	}
+	if keyID, secret := os.Getenv(ContributorKeyIDEnv), os.Getenv(ContributorSecretEnv); keyID != "" && secret != "" {
+		contributor = roleKubectlOptions(t, cluster, keyID, secret)
+	} else {
+		t.Logf("SKIPPING ContributorDeny: %s OR %s ENV VARS NOT SET", ContributorKeyIDEnv, ContributorSecretEnv)
+	}
+	if keyID, secret := os.Getenv(MaintainerKeyIDEnv), os.Getenv(MaintainerSecretEnv); keyID != "" && secret != "" {
+		maintainer = roleKubectlOptions(t, cluster, keyID, secret)
+	} else {
+		t.Logf("SKIPPING MaintainerNamespaceDeny AND MaintainerInfralibZoneDeny: %s OR %s ENV VARS NOT SET", MaintainerKeyIDEnv, MaintainerSecretEnv)
+	}
+	return contributor, maintainer
 }
 
 // testKyvernoNamespacePodSecurity covers:
@@ -453,6 +465,63 @@ func testKyvernoPodNodeSelector(t *testing.T, cluster *terrak8s.KubectlOptions, 
 		_, err := applyPod(t, "kyverno-nodeselector-own-pool",
 			map[string]string{"tenancy.entigo.com/zone-pool": z.PoolB()})
 		assertKyvernoAllowed(t, err)
+	})
+	// With taintZoneNodes the Zone's nodes carry the Zone taint and its pods get the toleration,
+	// without it neither exists. Both are polled: the first run after the flag is turned on starts
+	// while the node group and the policy are still being updated.
+	t.Run("pass: pod tolerates the taint of its zone's nodes", func(t *testing.T) {
+		t.Parallel()
+		const name, key = "kyverno-zone-toleration", "tenancy.entigo.com/zone"
+		toleration := corev1.Toleration{Key: key, Operator: corev1.TolerationOpEqual, Value: z.B(), Effect: corev1.TaintEffectNoSchedule}
+		_, err := retry.DoWithRetryE(t, "Zone toleration on a new pod", 30, 10*time.Second, func() (string, error) {
+			_, _ = terrak8s.RunKubectlAndGetOutputE(t, b1, "delete", "pod", name, "--ignore-not-found")
+			if out, err := applyPod(t, name, map[string]string{"tenancy.entigo.com/zone-pool": z.PoolB()}); err != nil {
+				return out, err
+			}
+			pod, err := terrak8s.GetPodE(t, b1, name)
+			if err != nil {
+				return "", err
+			}
+			if slices.Contains(pod.Spec.Tolerations, toleration) != z.taintNodes {
+				return "", fmt.Errorf("tolerations %v, Zone toleration wanted: %t", pod.Spec.Tolerations, z.taintNodes)
+			}
+			return "", nil
+		})
+		require.NoError(t, err)
+		_, err = retry.DoWithRetryE(t, "Zone taint on the nodes", 60, 10*time.Second, func() (string, error) {
+			nodes, err := terrak8s.GetNodesByFilterE(t, cluster, metav1.ListOptions{LabelSelector: key + "=" + z.B()})
+			if err != nil {
+				return "", err
+			}
+			if len(nodes) == 0 {
+				return "", fmt.Errorf("no nodes labelled %s=%s", key, z.B())
+			}
+			for _, node := range nodes {
+				tainted := slices.ContainsFunc(node.Spec.Taints, func(taint corev1.Taint) bool {
+					return taint.Key == key && taint.Value == z.B() && taint.Effect == corev1.TaintEffectNoSchedule
+				})
+				if tainted != z.taintNodes {
+					return "", fmt.Errorf("node %s taints %v, Zone taint wanted: %t", node.Name, node.Spec.Taints, z.taintNodes)
+				}
+			}
+			return "", nil
+		})
+		require.NoError(t, err)
+		if z.taintNodes {
+			// Scheduled, so the toleration matches the taint. Not Running: the image of the
+			// template cannot be pulled where the outgoing traffic is closed.
+			_, err = retry.DoWithRetryE(t, "pod scheduled on the tainted nodes", 30, 10*time.Second, func() (string, error) {
+				pod, err := terrak8s.GetPodE(t, b1, name)
+				if err != nil {
+					return "", err
+				}
+				if pod.Spec.NodeName == "" {
+					return "", fmt.Errorf("pod %s/%s is not scheduled: %v", b1.Namespace, name, pod.Status.Conditions)
+				}
+				return pod.Spec.NodeName, nil
+			})
+			require.NoError(t, err)
+		}
 	})
 }
 

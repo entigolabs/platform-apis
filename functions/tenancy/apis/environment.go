@@ -40,6 +40,7 @@ type Environment struct {
 	SecretStoreNamespace           string             `json:"secretStoreNamespace,omitempty"`
 	SecurityGroup                  string             `json:"securityGroup"`
 	Tags                           map[string]*string `json:"tags,omitempty"`
+	TaintZoneNodes                 bool               `json:"taintZoneNodes,omitempty"`
 	VPC                            string             `json:"vpc"`
 	Workspace                      string             `json:"workspace,omitempty"`
 }
@@ -88,6 +89,10 @@ func (e Environment) ValidateFor(provider CloudProvider, settings Authz) error {
 		}
 		if e.SecurityGroup == "" {
 			return errors.New("securityGroup is required")
+		}
+		if e.TaintZoneNodes {
+			// an OKE node pool has no taints of its own, stop instead of leaving the nodes open
+			return errors.New("taintZoneNodes is not supported on OCI")
 		}
 	case CloudProviderAzure:
 		if e.AzureProvider == "" {

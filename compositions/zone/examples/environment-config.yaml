@@ -5,6 +5,7 @@ metadata:
 data:
   createAppsNamespace: true
   granularEgress: false
+  taintZoneNodes: false
   granularEgressExclude: []
   granularNamespaceNetworkPolicy: false
   namespaceRole:
