@@ -30,7 +30,7 @@ func TestPlatformApis(t *testing.T) {
 		},
 		"aws_pri": func(t *testing.T, e *env.Environment) {
 			testPlatformApis(t, e, []string{"zone"}, testZones{prefix: "pri-", domain: "pri-net-route53.infralib.entigo.io",
-				gateway: "internal", gatewayNamespace: "aws-alb-pri", serviceIngressClass: "internal"})
+				gateway: "internal", gatewayNamespace: "aws-alb-pri", serviceIngressClass: "internal", taintNodes: true})
 		},
 		"oracle_biz": func(t *testing.T, e *env.Environment) {
 			t.Run("oci", func(t *testing.T) { testPlatformApisOCI(t, e) })
