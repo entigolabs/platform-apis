@@ -508,8 +508,19 @@ func testKyvernoPodNodeSelector(t *testing.T, cluster *terrak8s.KubectlOptions, 
 		})
 		require.NoError(t, err)
 		if z.taintNodes {
-			// scheduled, so the toleration matches the taint
-			testPodsRunning(t, b1, name)
+			// Scheduled, so the toleration matches the taint. Not Running: the image of the
+			// template cannot be pulled where the outgoing traffic is closed.
+			_, err = retry.DoWithRetryE(t, "pod scheduled on the tainted nodes", 30, 10*time.Second, func() (string, error) {
+				pod, err := terrak8s.GetPodE(t, b1, name)
+				if err != nil {
+					return "", err
+				}
+				if pod.Spec.NodeName == "" {
+					return "", fmt.Errorf("pod %s/%s is not scheduled: %v", b1.Namespace, name, pod.Status.Conditions)
+				}
+				return pod.Spec.NodeName, nil
+			})
+			require.NoError(t, err)
 		}
 	})
 }
