@@ -346,3 +346,5 @@ func testTargetNetworkPolicy(t *testing.T, cluster *terrak8s.KubectlOptions, nam
 		require.Nil(t, peer.PodSelector, "%s/%s peers must not select pods", namespace, name)
 	}
 }
+
+// Throwaway change that only makes CI run the Zone suite; not to be merged.
