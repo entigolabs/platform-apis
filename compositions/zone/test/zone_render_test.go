@@ -686,7 +686,7 @@ func TestZoneCrossplaneRender(t *testing.T) {
 
 func TestZoneAuthzRendersTheSameOnEveryCloud(t *testing.T) {
 	t.Parallel()
-	for _, cloud := range []string{"aws", "oracle"} {
+	for _, cloud := range []string{"aws", "oracle", "google"} {
 		t.Run(cloud, func(t *testing.T) {
 			t.Parallel()
 			objects := renderedObjects(t, "global.cloudProvider="+cloud, "authz.enabled=true")

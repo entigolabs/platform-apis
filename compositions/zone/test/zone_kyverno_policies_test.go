@@ -1,6 +1,7 @@
 package test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/entigolabs/static-common/kyverno"
@@ -15,6 +16,7 @@ var (
 
 func TestKyvernoPolicies(t *testing.T) {
 	t.Run("NamespacePodSecurity", testNamespacePodSecurity)
+	t.Run("GKEManagedNamespaceReserved", testGKEManagedNamespaceReserved)
 	t.Run("ContributorDeny", testContributorDeny)
 	t.Run("ContributorDenyWithAuthz", testContributorDenyWithAuthz)
 	t.Run("MaintainerNamespaceDeny", testMaintainerNamespaceDeny)
@@ -126,6 +128,53 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: kube-system`,
+			},
+		},
+	}
+	runCases(t, cases)
+}
+
+// testGKEManagedNamespaceReserved covers platform-apis-zone-namespace-gke-managed-reserved (ValidatingPolicy).
+func testGKEManagedNamespaceReserved(t *testing.T) {
+	onGoogle := map[string]string{"global.cloudProvider": "google"}
+	const namespace = `
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gke-managed-system`
+	userInfo := func(username string) string {
+		return strings.Replace(kyverno.GenerateUserInfo("system:authenticated"), "test-user", username, 1)
+	}
+	cases := []struct {
+		name     string
+		scenario kyverno.TestScenario
+	}{
+		{
+			name: "pass: on google GKE creates its namespace, which needs no zone label",
+			scenario: kyverno.TestScenario{
+				ExpectedAction: "pass", HelmValues: onGoogle, ResourceYAML: namespace,
+				UserInfoYAML: userInfo("system:addon-manager"),
+			},
+		},
+		{
+			name: "fail: on other clouds the namespace needs a zone label",
+			scenario: kyverno.TestScenario{
+				ExpectedAction: "fail", ResourceYAML: namespace,
+				UserInfoYAML: userInfo("system:addon-manager"),
+			},
+		},
+		{
+			name: "fail: on google a user cannot create a namespace with the GKE prefix",
+			scenario: kyverno.TestScenario{
+				ExpectedAction: "fail", HelmValues: onGoogle, ResourceYAML: namespace,
+				UserInfoYAML: kyverno.GenerateUserInfo("maintainer"),
+			},
+		},
+		{
+			name: "fail: on google a service account cannot create a namespace with the GKE prefix",
+			scenario: kyverno.TestScenario{
+				ExpectedAction: "fail", HelmValues: onGoogle, ResourceYAML: namespace,
+				UserInfoYAML: userInfo("system:serviceaccount:argocd:argocd-application-controller"),
 			},
 		},
 	}

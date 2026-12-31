@@ -493,6 +493,56 @@ func TestZoneAWSAPIServiceEntries(t *testing.T) {
 	})
 }
 
+func TestZoneGoogleAPIServiceEntries(t *testing.T) {
+	t.Parallel()
+	const (
+		granular = "zone.environmentConfig.granularEgress=true"
+		google   = "global.cloudProvider=google"
+	)
+
+	t.Run("not rendered on another cloud", func(t *testing.T) {
+		t.Parallel()
+		out := renderChart(t, granular, "zone.istioServiceEntries.region=eu-north-1")
+		if strings.Contains(out, "platform-apis-google-") {
+			t.Fatal("a Google ServiceEntry was rendered on AWS")
+		}
+	})
+
+	t.Run("each service renders its own entry without a region", func(t *testing.T) {
+		t.Parallel()
+		out := renderChart(t, granular, google)
+		for _, want := range []string{
+			"name: platform-apis-google-iamcredentials",
+			"name: platform-apis-google-storage",
+			"name: platform-apis-google-secretmanager",
+			"name: platform-apis-google-kms",
+			`- "storage.googleapis.com"`,
+			`- "cloudkms.googleapis.com"`,
+			"resolution: DNS",
+			"protocol: TLS",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("rendered output is missing %q", want)
+			}
+		}
+		if strings.Contains(out, "platform-apis-aws-") || strings.Contains(out, "platform-apis-oci-") {
+			t.Error("an AWS or OCI ServiceEntry was rendered on Google")
+		}
+	})
+
+	t.Run("the metadata server is opened by address", func(t *testing.T) {
+		t.Parallel()
+		out := renderChart(t, granular, google)
+		entry := out[strings.Index(out, "name: platform-apis-google-metadata-server"):]
+		entry = entry[:strings.Index(entry, "\n---")]
+		for _, want := range []string{`- "169.254.169.254"`, "resolution: NONE", "number: 80", "protocol: TCP"} {
+			if !strings.Contains(entry, want) {
+				t.Errorf("the metadata server entry is missing %q:\n%s", want, entry)
+			}
+		}
+	})
+}
+
 // TestZoneExtraServices covers istioServiceEntries.extraServices, the hostname entries an
 // environment adds. Helm replaces a list rather than merging into it, so opening one more endpoint
 // through the AWS defaults would mean restating every host to keep them; these are added on top.

@@ -157,7 +157,7 @@ spec:
 {{- if and $istioNs .Values.zone.environmentConfig.granularEgress }}
 {{/* Every entry below lands in one Namespace, where two objects cannot share a name. The name
      each list renders carries a prefix no other list can produce - subnet-, extra-subnet-, aws-,
-     oci- and extra-host- are pairwise distinct right after platform-apis- - so a name chosen in one
+     oci-, google- and extra-host- are pairwise distinct right after platform-apis- - so a name chosen in one
      list can never collide with a name from another, whatever it is called. An extraSubnets entry
      named "data" renders platform-apis-extra-subnet-data and sits next to the built-in
      platform-apis-subnet-data rather than replacing it. A name repeated within one list still
@@ -186,6 +186,14 @@ spec:
 {{- range $se.ociApis.services | default list }}
 {{- include "platform-apis.zoneHostServiceEntry" (dict "objectName" (printf "platform-apis-oci-%s" .name) "istioNamespace" $istioNs "vars" $vars "hosts" .hosts "ports" (.ports | default $se.defaultPorts)) }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $cloud "google" }}
+{{- with $se.googleApis.metadataServer }}
+{{- include "platform-apis.zoneServiceEntry" (dict "objectName" "platform-apis-google-metadata-server" "istioNamespace" $istioNs "cidrs" .address "ports" .ports) }}
+{{- end }}
+{{- range $se.googleApis.services | default list }}
+{{- include "platform-apis.zoneHostServiceEntry" (dict "objectName" (printf "platform-apis-google-%s" .name) "istioNamespace" $istioNs "vars" $vars "hosts" .hosts "ports" (.ports | default $se.defaultPorts)) }}
 {{- end }}
 {{- end }}
 {{- range $se.extraServices | default list }}

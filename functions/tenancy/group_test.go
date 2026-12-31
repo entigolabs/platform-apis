@@ -1344,3 +1344,60 @@ func TestAzureZoneReadsTheObserversInTheProviderNamespace(t *testing.T) {
 		t.Error("Azure has no node security group to read")
 	}
 }
+
+func TestGoogleZoneReadsTheObserversInTheProviderNamespace(t *testing.T) {
+	xr := composite.New()
+	if err := json.Unmarshal([]byte(authzZoneJson), &xr.Object); err != nil {
+		t.Fatal(err)
+	}
+	environment := func(data map[string]any) map[string][]resource.Required {
+		return map[string][]resource.Required{
+			base.EnvironmentKey: {{Resource: &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "apiextensions.crossplane.io/v1beta1",
+				"kind":       "EnvironmentConfig",
+				"metadata":   map[string]any{"name": environmentName},
+				"data":       data,
+			}}}},
+		}
+	}
+	data := map[string]any{
+		"googleProvider":    "crossplane-google",
+		"argoCDNamespace":   "argocd",
+		"cluster":           "gke",
+		"computeSubnetType": "private",
+		"podSecurity":       "baseline",
+		"namespaceRole":     map[string]any{"rules": []any{}},
+	}
+	g := &GroupImpl{cloudProvider: apis.CloudProviderGoogle}
+	selectors, err := g.GetRequiredResources(xr, environment(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, kind := range map[string]string{service.ClusterKey: "Cluster", service.TemplateNodePoolKey: "NodePool",
+		service.NodeGroupsKey: "NodePool"} {
+		selector := selectors[key]
+		if selector == nil || selector.Kind != kind || selector.ApiVersion != "container.gcp.m.upbound.io/v1beta1" ||
+			selector.Namespace == nil || *selector.Namespace != "crossplane-google" {
+			t.Errorf("%s selector = %v, want %s in namespace crossplane-google", key, selector, kind)
+		}
+	}
+	if got := selectors[service.ClusterKey].GetMatchName(); got != "gke" {
+		t.Errorf("cluster %q is read, want gke", got)
+	}
+	if got := selectors[service.TemplateNodePoolKey].GetMatchName(); got != service.TemplateNodePoolName {
+		t.Errorf("node pool %q is read as the template, want %s", got, service.TemplateNodePoolName)
+	}
+	if got := selectors[service.NodeGroupsKey].GetMatchLabels().GetLabels()["crossplane.io/composite"]; got != xr.GetName() {
+		t.Errorf("node pools of Zone %q are read, want %q", got, xr.GetName())
+	}
+	for _, key := range []string{service.SecurityGroupKey, service.SubnetsKey} {
+		if _, ok := selectors[key]; ok {
+			t.Errorf("Google has no %s to read", key)
+		}
+	}
+
+	delete(data, "googleProvider")
+	if _, err := g.GetRequiredResources(xr, environment(data)); err == nil || err.Error() != "googleProvider is required" {
+		t.Errorf("error without googleProvider = %v", err)
+	}
+}

@@ -116,3 +116,30 @@ func TestInfralibZoneLabels(t *testing.T) {
 		}
 	})
 }
+
+func TestZoneEnvironmentConfigGoogle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the proxy-only subnets are added to Google's ranges", func(t *testing.T) {
+		t.Parallel()
+		data := renderEnvironmentConfigData(t, "global.cloudProvider=google",
+			`zone.environmentConfig.proxySubnetCidrs="10.0.128.0/23"\,"10.0.130.0/23"`)
+		want := []any{"130.211.0.0/22", "35.191.0.0/16", "10.0.128.0/23", "10.0.130.0/23"}
+		if got := data["loadBalancerCidrs"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("loadBalancerCidrs = %#v, want %#v", got, want)
+		}
+		if got := data["googleProvider"]; got != "crossplane-google" {
+			t.Errorf("googleProvider = %#v, want crossplane-google", got)
+		}
+	})
+
+	t.Run("not rendered on another cloud", func(t *testing.T) {
+		t.Parallel()
+		data := renderEnvironmentConfigData(t, "global.cloudProvider=azure")
+		for _, key := range []string{"googleProvider", "loadBalancerCidrs"} {
+			if _, found := data[key]; found {
+				t.Errorf("EnvironmentConfig carries %s on Azure", key)
+			}
+		}
+	})
+}

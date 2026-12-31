@@ -124,6 +124,20 @@ const (
 	AzureZoneEchoPodName   = "azure1-echo"
 	AzureGatewayNamespace  = "azure-gateway"
 
+	GoogleNodePoolKind           = "nodepools.container.gcp.m.upbound.io"
+	GoogleProviderNamespace      = "crossplane-google"
+	GoogleZoneName               = "google"
+	GoogleZonePool               = "default"
+	GoogleZoneNamespace          = "google1"
+	GoogleZonePodName            = "google1-pause"
+	GoogleZoneTemplate           = "./templates/google_zone.yaml"
+	GoogleZoneMachineType        = "e2-standard-2"
+	GoogleZoneRolloutMachineType = "n2-standard-2"
+	GoogleZoneAppTemplate        = "./templates/google_zone_app.yaml"
+	GoogleZoneClientPodName      = "google1-client"
+	GoogleZoneEchoPodName        = "google1-echo"
+	GoogleGatewayNamespace       = "google-gateway"
+
 	// ── Zone rollout ─────────────────────────────────────────────────────────
 
 	zoneLabelKey               = "tenancy.entigo.com/zone"
@@ -378,6 +392,7 @@ var (
 	ZoneRolloutPools = []string{"first", "second"}
 	OCIZonePools     = []string{OCIZonePool, "second"}
 	AzureZonePools   = []string{AzureZonePool, "second"}
+	GoogleZonePools  = []string{GoogleZonePool, "second"}
 )
 
 // cloud names the cloud a test environment runs on, as the platform-apis chart's global.cloudProvider does.
