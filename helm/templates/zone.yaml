@@ -631,6 +631,10 @@ spec:
   matchConditions:
     - name: "exclude-system-namespaces"
       expression: "!(object.metadata.name in ['kube-system', 'default', 'kube-public', 'kube-node-lease'])"
+{{- if eq .Values.global.cloudProvider "google" }}
+    - name: "exclude-gke-managed-namespaces"
+      expression: "!object.metadata.name.startsWith('gke-managed-')"
+{{- end }}
     - name: "has-no-infralib-zone-label"
       expression: "!has(object.metadata.labels) || !('tenancy.entigo.com/zone' in object.metadata.labels) || object.metadata.labels['tenancy.entigo.com/zone'] != 'infralib'"
   validations:
@@ -742,6 +746,10 @@ spec:
   matchConditions:
     - name: "exclude-system-namespaces"
       expression: "!(object.metadata.name in ['kube-system', 'default', 'kube-public', 'kube-node-lease'])"
+{{- if eq .Values.global.cloudProvider "google" }}
+    - name: "exclude-gke-managed-namespaces"
+      expression: "!object.metadata.name.startsWith('gke-managed-')"
+{{- end }}
     - name: "has-any-missing-label"
       expression: >-
         !has(object.metadata.labels) ||
@@ -830,6 +838,37 @@ spec:
               value: variables.podSecurity
             }
           ]
+{{- if eq .Values.global.cloudProvider "google" }}
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: platform-apis-zone-namespace-gke-managed-reserved
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: "gke-managed-name"
+      expression: "object.metadata.name.startsWith('gke-managed-')"
+  validations:
+    # GKE creates its namespaces as system:addon-manager. Service account names start with system: too
+    - expression: "request.userInfo.username.startsWith('system:') && !request.userInfo.username.startsWith('system:serviceaccount:')"
+      message: "namespace names starting with gke-managed- are reserved for GKE"
+{{- end }}
 ---
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
